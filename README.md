@@ -1,4 +1,4 @@
-# Idle Review
+# Idle Review for Skydive
 
 Idle Review is a macOS menu bar app that asks Skydive to quit after a stretch of silence. You choose how long to wait.
 
