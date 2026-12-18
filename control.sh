@@ -42,9 +42,9 @@ report_controls() {
     fi
     case "$line" in
         *" menu=onscreen "*) echo 'IR menu button is onscreen according to AppKit.' ;;
-        *) echo 'IR menu visibility unconfirmed. Reveal the menu bar and free space near the clock. You can use make interval INTERVAL=30.' >&2
-           return 1 ;;
+        *) echo 'Warning: IR menu visibility unconfirmed. Run make settings or make interval INTERVAL=30.' >&2 ;;
     esac
+    if [[ $line == *" window=true "* ]]; then echo 'Idle Review reports its settings window open.'; fi
     if [[ $line == *" opened=true "* ]]; then echo 'IR menu opened this session.'; fi
 }
 
@@ -91,10 +91,7 @@ wait_ready() {
             case "$line" in
                 *" readiness=standby "*|*" readiness=monitoring "*)
                     [[ $line == *" keepOpen=false "* ]] || return 1
-                    if ! report_controls; then
-                        if ((i < 8)); then sleep 1; continue; fi
-                        return 1
-                    fi
+                    report_controls || return 1
                     [[ $line == *" seconds=$expected "* ]] || {
                         echo "Expected ${expected}s. Helper reported a different interval." >&2
                         return 1
@@ -105,7 +102,10 @@ wait_ready() {
                         local live=${BASH_REMATCH[1]} budget=120
                         if ((expected < 100)); then budget=$((expected+20)); fi
                         /bin/bash progress.sh "Observing automatic quit for Skydive PID $live for up to ${budget}s"
-                        verify_exit "$live" "$budget" || return 1
+                        if ! verify_exit "$live" "$budget"; then
+                            echo 'Monitoring started. Live exit unverified. Use make verify to observe a full quiet interval.' >&2
+                            return 3
+                        fi
                     else
                         echo 'Standby only. No Skydive session available for live quit verification.'
                     fi
@@ -145,6 +145,19 @@ wait_ready() {
 }
 
 case "${1:-}" in
+    settings)
+        running || { echo 'Idle Review is stopped. Run make start first.' >&2; exit 1; }
+        open "$app"
+        for ((i=0; i<6; i++)); do
+            if running && [[ $line == *" window=true "* ]]; then
+                echo 'Idle Review reports its settings window open.'
+                exit 0
+            fi
+            echo "Waiting for the settings window ($i seconds elapsed)"
+            sleep 1
+        done
+        echo 'Settings window unconfirmed. Use make status or make interval INTERVAL=30.' >&2
+        exit 1 ;;
     validate) validate_interval; exit 0 ;;
     save) save_interval; exit 0 ;;
     interval)

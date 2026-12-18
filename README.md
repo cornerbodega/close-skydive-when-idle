@@ -57,10 +57,15 @@ With permission, setup briefly checks for a fresh local audio classification eve
 
 Setup also drives 30 simulated quiet seconds against a disposable app and checks its real exit. When Skydive is already being monitored, setup watches for a normal quit request and observed exit for that same PID. It waits up to the interval plus 20 seconds, capped at two minutes. Speech resets the countdown and an open IR menu defers quitting. If Skydive is absent, setup reports standby with the microphone off. **A live quit remains unverified in standby.** Run `make verify` and open an expendable session to observe a real countdown and exit. The observer never sends a quit request itself.
 
-### If setup stops short
+### Reading the setup report
+
+Installation, menu visibility, monitoring and live exit are separate results. A missing IR button triggers a warning and opens a settings window during setup. You can also run **`make settings`** while Idle Review is running. The window shows the countdown and lets you start or stop monitoring and change the interval. The countdown continues while the window is open.
+
+If the observation period ends without matching exit evidence, setup reports an unverified exit. Use `make verify` to keep watching. Control-C stops the observer only. A matching request and exit for the same Skydive process is the evidence to look for.
 
 - **Access denied** — To change your decision, open System Settings → Privacy & Security → Microphone and enable Idle Review. A managed restriction may require your administrator. Setup never resets permissions.
-- **Monitoring stopped** — The replacement app keeps the saved stop setting. Setup skips microphone access and returns a nonzero status. Choose **IR → Start Monitoring** only when you want to resume.
+- **Monitoring stopped** — The replacement app keeps the saved stop setting. Setup skips microphone access. Choose **Start Monitoring** in settings only when you want to resume.
+- **Waiting for first audio classification** — Speech detection is starting. The countdown begins only after a valid sample. Losing reliable audio during the countdown resets the timer.
 - **No usable classification** — Check the default input device and its input level. Setup allows about 10 seconds for usable input.
 - **No prompt or readiness timeout** — Check `make status` and System Settings → Privacy & Security → Microphone. Setup waits roughly 20 seconds for launch and up to two minutes overall for readiness after starting the app. It leaves the installed files and login job in place. A later permission grant can still enable monitoring. Run `make update` to repeat setup with your saved preferences.
 
@@ -73,6 +78,7 @@ Setup also drives 30 simulated quiet seconds against a disposable app and checks
 | **IR → Set Silence Interval…** | Saves any positive whole number of seconds. |
 | **IR → Quit Idle Review** or `make stop` | Quits the helper itself until you reopen it or log in again. Leaves Skydive running. |
 | `make start` | Reopens the installed helper with its saved settings. |
+| `make settings` | Opens a separate settings window without needing IR. The helper must be running. |
 | `make status` | Checks the installed process and shows its latest report, even if the menu bar is crowded. |
 | `make interval INTERVAL=30` | Saves the interval without the menu and waits for the helper to report it. |
 | `make verify` | Watches the current or next session until a matching quit and exit. Control-C stops observation. |

@@ -55,6 +55,12 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var editing = false
     var menuOpen = false
     private var menuOpened = false
+    private var offeredControls = false
+    private var controls: NSWindow?
+    private let controlStatus = NSTextField(wrappingLabelWithString: "Starting…")
+    private let controlToggle = NSButton()
+    private let controlInterval = NSButton()
+    private var awaitingFirstSample = true
     var sent = false
     private var cutoff: Double?
     private var settingsError = false
@@ -64,6 +70,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(header.item)
+        let settingsItem = menu.addItem(withTitle: "Idle Review Settings…", action: #selector(showControls), keyEquivalent: ",")
+        settingsItem.target = self
         menu.addItem(.separator())
         for (entry,title,action) in [(hold,"Start Monitoring",#selector(toggleHold)),
                                      (restart,"Restart Countdown",#selector(restartTimer)),
@@ -98,6 +106,47 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menuOpened = true
     }
     func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showControls()
+        return true
+    }
+
+    @objc private func showControls() {
+        guard !editing else { return }
+        if controls == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 406, height: 204),
+                                  styleMask: [.titled, .closable, .miniaturizable],
+                                  backing: .buffered, defer: false)
+            window.title = "Idle Review Settings"
+            window.isReleasedWhenClosed = false
+            let heading = NSTextField(labelWithString: "Close Skydive When Idle")
+            heading.font = .systemFont(ofSize: 18, weight: .semibold)
+            let note = NSTextField(wrappingLabelWithString: "The timer keeps running in this window. Stop monitoring to protect work in progress.")
+            note.textColor = .secondaryLabelColor
+            controlStatus.font = .monospacedDigitSystemFont(ofSize: 14, weight: .medium)
+            for (button, action) in [(controlToggle, #selector(toggleHold)), (controlInterval, #selector(editInterval))] {
+                button.bezelStyle = .rounded
+                button.target = self
+                button.action = action
+            }
+            let buttons = NSStackView(views: [controlToggle, controlInterval])
+            buttons.orientation = .horizontal
+            let stack = NSStackView(views: [heading, controlStatus, note, buttons])
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.spacing = 14
+            stack.frame = NSRect(x: 22, y: 18, width: 362, height: 168)
+            controlStatus.preferredMaxLayoutWidth = 362
+            note.preferredMaxLayoutWidth = 362
+            window.contentView?.addSubview(stack)
+            window.center()
+            controls = window
+        }
+        NSApp.activate()
+        controls?.deminiaturize(nil)
+        controls?.makeKeyAndOrderFront(nil)
+    }
 
     private var menuState: String {
         guard item.isVisible, item.menu != nil, let button = item.button,
@@ -253,6 +302,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func reset() {
+        awaitingFirstSample = true
         speechCheck = nil
         checkItem.title = "Check Microphone (10s)"
         cutoff = nil
@@ -268,7 +318,17 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let checking = speechCheck != nil
         header.display(state, remaining: remaining, seconds: checking ? 10 : cfg?.seconds ?? 30,
                        held: cfg?.keepOpen ?? true, checking: checking)
-        let line = "monitor=\(getpid()) setup=\(setupID) readiness=\(readiness) menu=\(menuState) opened=\(menuOpened) remaining=\(remaining.map(String.init) ?? "-") skydive=\(current?.pid ?? 0) seconds=\(cfg?.seconds ?? 0) keepOpen=\(cfg?.keepOpen ?? true) work=unknown state=\(state) last=\(lastEvent)"
+        controlStatus.stringValue = (remaining.map { "\($0)s   " } ?? "") + state
+        controlToggle.title = cfg?.keepOpen == true ? "Start Monitoring" : "Stop Monitoring"
+        controlToggle.isEnabled = cfg != nil && !checking
+        controlInterval.title = "Interval: \(cfg?.seconds ?? 30)s…"
+        let visibility = menuState
+        if !offeredControls, setupID != "none", ["monitoring", "standby", "stopped"].contains(readiness) {
+            offeredControls = true
+            if visibility != "onscreen" { showControls() }
+        }
+        let windowOpen = controls?.isVisible == true && controls?.isMiniaturized == false
+        let line = "monitor=\(getpid()) setup=\(setupID) readiness=\(readiness) menu=\(visibility) window=\(windowOpen) opened=\(menuOpened) remaining=\(remaining.map(String.init) ?? "-") skydive=\(current?.pid ?? 0) seconds=\(cfg?.seconds ?? 0) keepOpen=\(cfg?.keepOpen ?? true) work=unknown state=\(state) last=\(lastEvent)"
         if line != lastStatus {
             do {
                 try (line + "\n").write(to: directory.appendingPathComponent("status"), atomically: true, encoding: .utf8)
@@ -364,9 +424,14 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if microphone?.needsRestart == true {
                 reset()
                 retry = Date().addingTimeInterval(10)
+                show("IR ?", "Audio unavailable • retrying in 10s")
+            } else if awaitingFirstSample {
+                show("IR …", "Waiting for first audio classification")
+            } else {
+                show("IR ?", "Audio uncertain • timer reset")
             }
-            show("IR ?", "Audio uncertain • timer reset")
         case .monitoring(let elapsed):
+            awaitingFirstSample = false
             let left = max(0, cfg.seconds - elapsed)
             let message = audio == .speech ? "Speech detected • timer reset"
                 : left <= 5 ? "Stop Monitoring to prevent quit" : "Listening locally • seconds left"

@@ -75,8 +75,11 @@ test-speech:
 		say -r 145 -o "$$file" "Please keep the current application open while I am still speaking to you."; \
 		build/test-speech "$$file"
 
-.PHONY: start stop status update interval verify
+.PHONY: start stop status update interval verify settings
 export INTERVAL
+
+settings:
+	@/bin/bash control.sh settings
 
 interval:
 	@/bin/bash control.sh interval

@@ -83,6 +83,10 @@ exit 0
 SH
 cat > bin/open <<'SH'
 #!/bin/bash
+if [[ $1 == "$HOME/Applications/IdleReview.app" ]]; then
+    echo 'monitor=123 window=true state=Listening last=started' > "$HOME/Library/Application Support/IdleReview/status"
+    exit 0
+fi
 [[ $1 == -g && $2 == "$HOME/Applications/IdleReview.app" ]] || exit 1
 echo 'monitor=123 state=Waiting for Skydive' > "$HOME/Library/Application Support/IdleReview/status"
 SH
@@ -92,14 +96,20 @@ mkdir "$IDLE_PROGRESS_DIR"
 printf 'all test-quit:\n\t@true\n' > Makefile
 [[ $(command -v launchctl) == "$root/bin/launchctl" && $(command -v open) == "$root/bin/open" ]]
 HOME="$root/Ready" FAKE_LAUNCH=ready /bin/bash install.sh > result
-grep -Fq 'Setup complete' result
+grep -Fq 'Installation and login registration confirmed' result
+grep -Fq 'Audio check passed' result
 (
     export HOME="$root/Ready"
     status="$HOME/Library/Application Support/IdleReview/status"
     report='monitor=123 setup=run readiness=monitoring menu=onscreen opened=false remaining=29 skydive=201 seconds=30 keepOpen=false state=Listening last=started'
-    echo "${report/onscreen/unconfirmed}" > "$status"
-    if /bin/bash control.sh wait run > result 2>&1; then exit 1; fi
+    echo "${report/onscreen/unconfirmed window=true}" > "$status"
+    echo "monitor=123 skydive=0 state=Waiting last=requestSent-201-100 observedExit-201-101" > "$HOME/next-report"
+    /bin/bash control.sh wait run > result 2>&1
     grep -Fq 'visibility unconfirmed' result
+    grep -Fq 'settings window open' result
+    grep -Fq 'observed exit for Skydive PID 201' result
+    /bin/bash control.sh settings > result
+    grep -Fq 'settings window open' result
     echo "${report/seconds=30/seconds=60}" > "$status"
     if /bin/bash control.sh wait run > result 2>&1; then exit 1; fi
     grep -Fq 'Expected 30s' result
@@ -112,14 +122,15 @@ grep -Fq 'Setup complete' result
             [[ $code == 0 ]]
             grep -Fq 'observed exit for Skydive PID 201' result
         else
-            [[ $code != 0 ]]
+            [[ $code == 3 ]]
+            grep -Fq 'Live exit unverified' result
         fi
     done
     echo "$report" > "$status"
     INTERVAL=30 /bin/bash control.sh interval > result
     grep -Fq 'Helper interval: 30 seconds' result
 )
-echo 'PASS menu visibility guard, interval mismatch, CLI settings and matching live exit evidence'
+echo 'PASS menu warning, window fallback, interval mismatch, CLI settings and matching live exit evidence'
 export HOME="$root/Timeout"
 if FAKE_LAUNCH=timeout /bin/bash install.sh > result 2>&1; then exit 1; fi
 grep -Fq 'launch is unconfirmed' result

@@ -27,16 +27,20 @@ clear_setup() {
 }
 finish_setup() {
     phase 'Waiting for the installed helper and its microphone permission report'
-    /bin/bash control.sh wait "$token" || {
-        echo 'Files and login job retained. Monitoring readiness unconfirmed. Run make status.' >&2
-        return 1
-    }
+    local outcome=0
+    /bin/bash control.sh wait "$token" || outcome=$?
     phase 'Confirming the login job is registered'
     launchctl print "gui/$UID/$label" >/dev/null || {
         echo 'Could not confirm login registration. Check Login Items in System Settings.' >&2
         return 1
     }
-    echo 'Setup complete. Use make verify to observe another Skydive session.'
+    echo 'Installation and login registration confirmed.'
+    case "$outcome" in
+        0) echo 'Audio check passed. Use make verify to observe another Skydive session.' ;;
+        2) echo 'Monitoring remains stopped by preference.' ;;
+        3) echo 'Automatic exit remains unverified.' ;;
+        *) echo 'Monitoring readiness unconfirmed. Run make status.' >&2; return 1 ;;
+    esac
 }
 update_app() {
     phase 'Checking the existing helper, saved settings and login job'
