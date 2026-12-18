@@ -228,6 +228,15 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 if CommandLine.arguments.contains("--probe") {
+    #if HAS_READ_ONLY_TAP
+    if #available(macOS 27, *) {
+        print("Audio path: read-only tap (macOS 27+)")
+    } else {
+        print("Audio path: standard tap (macOS 26)")
+    }
+    #else
+    print("Audio path: standard tap (macOS 26 SDK compatibility)")
+    #endif
     let apps = instances()
     let matches = apps.count == 1 && snapshot(apps[0]).instance != nil &&
         apps[0].bundleURL?.standardizedFileURL.path == expectedBundle &&

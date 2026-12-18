@@ -1,6 +1,9 @@
 APP = build/IdleReview.app
 BIN = $(APP)/Contents/MacOS/IdleReview
-SWIFT = swiftc -swift-version 6 -strict-concurrency=complete -warnings-as-errors
+SDK_MAJOR := $(shell xcrun --sdk macosx --show-sdk-version | cut -d. -f1)
+SWIFT_BASE = xcrun --sdk macosx swiftc -target $(shell uname -m)-apple-macosx26.0 -swift-version 6 -strict-concurrency=complete -warnings-as-errors
+TAP_FLAG := $(shell if [ "$(SDK_MAJOR)" -ge 27 ]; then echo -DHAS_READ_ONLY_TAP; fi)
+SWIFT = $(SWIFT_BASE) $(TAP_FLAG)
 
 .PHONY: all test probe
 all: $(BIN)
@@ -34,8 +37,15 @@ test-quit:
 	$(SWIFT) -D DUMMY_QUIT_TEST Sources/Idle.swift Sources/Quit.swift Tests/GracefulQuit/main.swift -o build/test-quit
 	build/test-quit
 
-.PHONY: install stage test-install test-speech check
-check: test test-speech test-quit test-install
+.PHONY: install stage test-install test-speech check check-compat
+check: test test-speech test-quit test-install check-compat
+
+check-compat: all
+	$(SWIFT_BASE) -O Sources/*.swift -o build/compatibility-check
+	xcrun vtool -show-build "$(BIN)" | grep -E 'minos 26\.0(\.0)?$$'
+	@xcrun nm -u build/compatibility-check > build/compatibility-symbols.txt
+	@if grep -Eq 'AVReadOnlyAudioPCMBuffer|installAudioTap' build/compatibility-symbols.txt; then echo "macOS 27 reference in fallback build"; exit 1; fi
+	@echo 'PASS macOS 26 fallback has no dependency on the read-only tap'
 
 test-install: all
 	/bin/bash Tests/installer.sh

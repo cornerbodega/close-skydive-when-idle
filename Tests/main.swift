@@ -29,11 +29,26 @@ pcm.frameLength = 2048
 for channel in 0...1 {
     for j in 0..<2048 { pcm.floatChannelData![channel][j] = 0.0001 }
 }
-@MainActor func peak() -> Float { peakLevel(AVReadOnlyAudioPCMBuffer(copying: pcm)) }
+@MainActor func peak() -> Float { TapSamples(pcm)?.peak ?? .nan }
 let quiet = peak()
 precondition(quiet == 0.0001)
 pcm.floatChannelData![1][2047] = -0.1
 precondition(peak() == 0.1)
+let owned = TapSamples(pcm)!
+pcm.floatChannelData![1][2047] = 0
+let restored = owned.makeBuffer()!
+precondition(restored.frameLength == pcm.frameLength && restored.format == format)
+precondition(restored.floatChannelData![1][2047] == -0.1)
+precondition(restored.floatChannelData![0][2047] == quiet)
+pcm.floatChannelData![1][2047] = .nan
+precondition(TapSamples(pcm) == nil)
+pcm.floatChannelData![1][2047] = -0.1
+#if HAS_READ_ONLY_TAP
+if #available(macOS 27, *) {
+    precondition(peakLevel(AVReadOnlyAudioPCMBuffer(copying: pcm)) == owned.peak)
+}
+#endif
+print("PASS owned stereo samples survive tap buffer reuse and reject non-finite input")
 var meter = SoundMeter()
 meter.accept(start: 0, duration: 0.1, peak: peak())
 meter.accept(start: 0.1, duration: 0.1, peak: quiet)
@@ -99,7 +114,7 @@ for j in 0..<4000 {
 }
 let stream = try SpeechStream(format: mono)
 for j in 0..<8 {
-    stream.submit(AVReadOnlyAudioPCMBuffer(copying: tone), start: Double(j) / 4)
+    stream.submit(tone, start: Double(j) / 4)
 }
 stream.finish()
 let actual = stream.read(at: 2)

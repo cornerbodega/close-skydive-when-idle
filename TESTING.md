@@ -4,7 +4,7 @@ This walkthrough uses the actual speech detector and normal quit path. It does n
 
 ## 1. Check the environment
 
-Unzip the candidate into a writable local folder. From that folder in Terminal, check the OS, Swift toolchain and SDK. The reference build uses Apple silicon, macOS 27.2.1, Swift 6.4.2 and the macOS 27 SDK.
+Unzip the candidate into a writable local folder. From that folder in Terminal, check the OS, Swift toolchain and SDK. Look for macOS 26 or newer, Swift 6 and a macOS SDK of 26 or newer. A Mac running 26 can build the standard audio tap with its own tools.
 
 ```sh
 sw_vers -productVersion
@@ -13,7 +13,7 @@ xcrun --show-sdk-version
 make check
 ```
 
-The installer test deliberately prints a setup failure. Look for the subsequent rollback PASS. The disposable app test sends a normal quit to its own child. The suite should exit with status 0.
+The installer test deliberately prints a setup failure. Look for the subsequent rollback PASS. The disposable app test sends a normal quit to its own child. The suite should exit with status 0. On macOS 26 expect a synthetic speech result for the standard PCM path and `minos 26.0`. With both macOS 27 and its SDK, expect a second speech result for the read-only path.
 
 ## 2. Try the candidate
 

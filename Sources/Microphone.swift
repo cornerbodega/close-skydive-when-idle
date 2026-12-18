@@ -2,6 +2,8 @@ import AVFoundation
 import SoundAnalysis
 import Synchronization
 
+#if HAS_READ_ONLY_TAP
+@available(macOS 27, *)
 func peakLevel(_ buffer: AVReadOnlyAudioPCMBuffer) -> Float {
     guard !buffer.format.isInterleaved else { return .nan }
     var peak: Float = 0
@@ -14,6 +16,49 @@ func peakLevel(_ buffer: AVReadOnlyAudioPCMBuffer) -> Float {
         }
     }
     return peak
+}
+#endif
+
+// The macOS 26 tap can reuse its buffer as soon as the callback returns.
+// Copy only valid frames into owned memory before handing them to the queue.
+struct TapSamples: Sendable {
+    let rate: Double
+    let frames: Int
+    let channels: [[Float]]
+    let peak: Float
+
+    init?(_ buffer: AVAudioPCMBuffer) {
+        let format = buffer.format
+        guard format.commonFormat == .pcmFormatFloat32, !format.isInterleaved,
+              format.channelCount > 0, format.sampleRate > 0, buffer.frameLength > 0,
+              let data = buffer.floatChannelData else { return nil }
+        rate = format.sampleRate
+        frames = Int(buffer.frameLength)
+        var copies: [[Float]] = []
+        var level: Float = 0
+        for i in 0..<Int(format.channelCount) {
+            let samples = UnsafeBufferPointer(start: data[i], count: frames)
+            for value in samples {
+                guard value.isFinite else { return nil }
+                level = max(level, abs(value))
+            }
+            copies.append(Array(samples))
+        }
+        channels = copies
+        peak = level
+    }
+
+    func makeBuffer() -> AVAudioPCMBuffer? {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: rate,
+                                         channels: AVAudioChannelCount(channels.count)),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)),
+              let data = buffer.floatChannelData else { return nil }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for (index, samples) in channels.enumerated() {
+            data[index].update(from: samples, count: frames)
+        }
+        return buffer
+    }
 }
 
 // Analyzer calls are serialized separately from the callback state.
@@ -33,7 +78,12 @@ final class SpeechStream: NSObject, SNResultsObserving, Sendable {
     private let state = Mutex(State())
 
     init(format: AVAudioFormat) throws {
-        analyzer = Mutex(SNAudioStreamAnalyzer(format: format))
+        // Keep the analyzer's format private to its synchronization domain.
+        guard let input = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate,
+                                        channels: format.channelCount) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        analyzer = Mutex(SNAudioStreamAnalyzer(format: input))
         super.init()
         try analyzer.withLock { analyzer in
             let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
@@ -45,9 +95,26 @@ final class SpeechStream: NSObject, SNResultsObserving, Sendable {
         }
     }
 
+    #if HAS_READ_ONLY_TAP
+    @available(macOS 27, *)
     func submit(_ buffer: AVReadOnlyAudioPCMBuffer, start: Double) {
-        let peak = peakLevel(buffer)
-        let rate = buffer.format.sampleRate
+        enqueue(start: start, rate: buffer.format.sampleRate, frames: buffer.frameLength,
+                peak: peakLevel(buffer)) { AVAudioPCMBuffer(copying: buffer) }
+    }
+    #endif
+
+    func submit(_ buffer: AVAudioPCMBuffer, start: Double) {
+        guard let samples = TapSamples(buffer) else {
+            state.withLock { $0.failed = true }
+            return
+        }
+        enqueue(start: start, rate: samples.rate, frames: samples.frames, peak: samples.peak) {
+            samples.makeBuffer()
+        }
+    }
+
+    private func enqueue(start: Double, rate: Double, frames: Int, peak: Float,
+                         makeBuffer: @escaping @Sendable () -> sending AVAudioPCMBuffer?) {
         state.withLock { state in
             guard !state.finished, !state.failed else { return }
             guard start.isFinite, rate > 0, capacity.wait(timeout: .now()) == .success else {
@@ -56,12 +123,16 @@ final class SpeechStream: NSObject, SNResultsObserving, Sendable {
             }
             if state.origin == nil { state.origin = start }
             let position = state.nextFrame
-            state.nextFrame += AVAudioFramePosition(buffer.frameLength)
-            state.meter.accept(start: start, duration: Double(buffer.frameLength) / rate, peak: peak)
+            state.nextFrame += AVAudioFramePosition(frames)
+            state.meter.accept(start: start, duration: Double(frames) / rate, peak: peak)
             queue.async { [self] in
                 defer { capacity.signal() }
-                analyzer.withLock {
-                    $0.analyze(AVAudioPCMBuffer(copying: buffer), atAudioFramePosition: position)
+                analyzer.withLock { analyzer in
+                    guard let buffer = makeBuffer() else {
+                        self.state.withLock { $0.failed = true }
+                        return
+                    }
+                    analyzer.analyze(buffer, atAudioFramePosition: position)
                 }
             }
         }
@@ -115,11 +186,24 @@ final class Microphone {
         else { throw CocoaError(.featureUnsupported) }
         let analysis = try SpeechStream(format: format)
         stream = analysis
-        try node.installAudioTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, time in
+        try Self.installTap(on: node, analysis: analysis)
+        try engine.start()
+    }
+
+    static func installTap(on node: AVAudioNode, analysis: SpeechStream) throws {
+        #if HAS_READ_ONLY_TAP
+        if #available(macOS 27, *) {
+            try node.installAudioTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, time in
+                analysis.submit(buffer, start: time.isHostTimeValid
+                                ? AVAudioTime.seconds(forHostTime: time.hostTime) : .nan)
+            }
+            return
+        }
+        #endif
+        node.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, time in
             analysis.submit(buffer, start: time.isHostTimeValid
                             ? AVAudioTime.seconds(forHostTime: time.hostTime) : .nan)
         }
-        try engine.start()
     }
 
     func read() -> Activity {

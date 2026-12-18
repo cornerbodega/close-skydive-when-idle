@@ -4,8 +4,9 @@
 <key>CFBundleName</key><string>Idle Review</string>
 <key>CFBundleExecutable</key><string>IdleReview</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>3</string>
-<key>CFBundleShortVersionString</key><string>2.1</string>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>2.2</string>
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Detect speech to quit Skydive after the selected silence interval. Audio stays in memory on this Mac and is never saved or sent.</string>
 </dict></plist>

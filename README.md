@@ -37,7 +37,9 @@ Those runs verified the quit and restart behavior. We haven’t measured how muc
 
 ## Quick start
 
-Tested on Apple silicon with macOS 27.2.1 and Swift 6.4.2. Requires a macOS 27 SDK with the read-only AVAudioEngine tap API, Xcode command line tools and the ChatGPT desktop app with Skydive. No third-party packages or API key.
+The build targets **macOS 26 or later**. Use the Xcode Command Line Tools with a macOS 26 or newer SDK, Swift 6 and the ChatGPT desktop app with Skydive. No third-party packages or API key.
+
+On macOS 26 the helper uses the standard AVAudioEngine tap. Builds made with a macOS 27 or newer SDK use the read-only tap when running on macOS 27 or later. Both paths use the same local speech classifier and quit checks. Both buffer paths passed synthetic tests on Apple silicon with macOS 27.2.1. A live macOS 26 check is pending.
 
 Run these commands from the repository root as your normal login user.
 
@@ -102,6 +104,7 @@ Run `make check` to build with Swift 6 strict concurrency and warnings as errors
 
 - `make test` checks synthetic audio, simulated time, activity resets, adjustable intervals, Keep Open and target identity.
 - `make test-speech` uses macOS speech synthesis to create a short fixture under `build/`, runs the real classifier and deletes the fixture.
+- `make check-compat` checks the app's macOS 26 deployment target and builds the fallback without macOS 27 tap references.
 - `make test-install` deliberately fails a staged install, checks cleanup and verifies safe settings on a second staged install.
 - `make test-quit` starts a disposable windowless app in a logged-in Mac desktop session. It verifies blocked cases, then sends one real normal quit to that child alone and checks its termination callback and exit code. No microphone input is used.
 - `make stage` checks the installer in a temporary home directory. Login environments and future Skydive builds may differ.
