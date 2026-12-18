@@ -6,6 +6,8 @@ Idle Review is a macOS menu bar app that asks Skydive to quit after a stretch of
 
 ## Why I built it
 
+I didn't get into AI to click stop buttons.
+
 It’s easy to ask Skydive a question, get an answer, and go back to typing without remembering to quit. I want to spend my usage allowance talking to Skydive and getting work done. I don’t want to spend it because I forgot to close the app.
 
 On Mac, clicking **X** minimizes Skydive. It can keep listening in the background. [OpenAI’s guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) explains that on Pro and Business Premium, that listening time counts against the allowance shared with ChatGPT Work and Codex, even during silence.
