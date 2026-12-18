@@ -15,8 +15,10 @@ func snapshot(_ app: NSRunningApplication) -> ProcessSnapshot {
                            path: app.bundleURL?.standardizedFileURL.path, instance: identity)
 }
 
-let directory = FileManager.default.homeDirectoryForCurrentUser
-    .appendingPathComponent("Library/Application Support/IdleReview")
+let portable = CommandLine.arguments.contains("--try")
+let directory = portable
+    ? Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("Trial")
+    : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/IdleReview")
 let config = directory.appendingPathComponent("settings.json")
 func settings() -> Settings? {
     guard let data = try? Data(contentsOf: config),
@@ -24,6 +26,7 @@ func settings() -> Settings? {
     return value
 }
 
+@MainActor
 final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let detail = NSMenuItem(), hold = NSMenuItem(), interval = NSMenuItem(), enable = NSMenuItem()
@@ -36,11 +39,16 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var editing = false
     var menuOpen = false
     var sent = false
+    private var cutoff: Double?
+    private var settingsError = false
     var retry = Date.distantPast
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         menu.delegate = self
+        if portable {
+            menu.addItem(withTitle: "Local build • No login job", action: nil, keyEquivalent: "")
+        }
         menu.addItem(detail)
         menu.addItem(withTitle: "Automatic quit can interrupt Skydive work", action: nil, keyEquivalent: "")
         for (entry,title,action) in [(hold,"Keep Open",#selector(toggleHold)),
@@ -67,11 +75,12 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func store(_ value: Settings) {
         do {
             try JSONEncoder().encode(value).write(to: config, options: .atomic)
+            settingsError = false
             reset()
             update()
         } catch {
             reset()
-            editing = true
+            settingsError = true
             NSAlert(error: error).runModal()
         }
     }
@@ -94,7 +103,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.accessoryView = field
         alert.addButton(withTitle: "Save")
         alert.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         alert.window.initialFirstResponder = field
         while alert.runModal() == .alertFirstButtonReturn {
             if let seconds = Int(field.stringValue.trimmingCharacters(in: .whitespaces)), seconds > 0 {
@@ -106,6 +115,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func reset() {
+        cutoff = nil
         microphone?.stop()
         microphone = nil
         policy = IdlePolicy(threshold: policy.threshold)
@@ -136,6 +146,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
             pending = nil
         }
         guard let cfg = settings() else { reset(); show("IR ?", "Settings unavailable • held"); return }
+        guard !settingsError else { reset(); show("IR ?", "Save failed • held until settings are saved"); return }
         hold.state = cfg.keepOpen ? .on : .off
         interval.title = "Set Silence Interval… (\(cfg.seconds)s)"
         guard apps.count == 1, let receiver = apps.first, let id = snapshot(receiver).instance,
@@ -152,7 +163,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
             policy = IdlePolicy(threshold: Double(cfg.seconds))
         }
         guard !editing, !cfg.keepOpen else { reset(); show("IR Held", "Keep Open"); return }
-        guard pending == nil else { reset(); show("IR –", "Awaiting normal exit • no retries"); return }
+        guard pending == nil else {
+            reset()
+            show("IR –", sent ? "Awaiting normal exit • no retries" : "Quit refused • no retries")
+            return
+        }
         guard auth == .authorized else {
             reset()
             show("IR ?", auth == .notDetermined ? "Microphone permission needed" : "Microphone access blocked")
@@ -173,6 +188,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let audio = microphone?.read() ?? .unavailable
         let status = policy.tick(id, at: AVAudioTime.seconds(forHostTime: mach_continuous_time()), audio: audio)
+        if status != .review { cutoff = nil }
         switch status {
         case .unavailable, .waiting:
             if microphone?.needsRestart == true {
@@ -183,15 +199,23 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .monitoring(let elapsed):
             show("IR \(elapsed)/\(cfg.seconds)", audio == .speech ? "Speech detected" : "Monitoring • local microphone active")
         case .review:
-            guard !menuOpen else { show("IR Held", "Deadline reached • menu open"); return }
+            guard !menuOpen else { cutoff = nil; show("IR Held", "Deadline reached • menu open"); return }
+            if cutoff == nil { cutoff = AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
+            guard let deadline = cutoff, let mic = microphone,
+                  mic.confirmsSilence(through: deadline) else {
+                show("IR …", "Checking speech through the deadline")
+                return
+            }
             let check = QuitCheck(status: status, processes: apps.map(snapshot), settings: cfg, work: .unknown)
             let decision = check.evaluate(for: id, recheck: {
-                QuitCheck(status: settings() == cfg && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+                QuitCheck(status: settings() == cfg && mic.confirmsSilence(through: deadline)
+                          && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
                           ? status : .unavailable, processes: instances().map(snapshot), settings: cfg, work: .unknown)
             }, requestQuit: { candidate in
                 guard !receiver.isTerminated, snapshot(receiver) == candidate,
                       receiver.executableURL?.path == expectedBundle + "/Contents/MacOS/Skydive",
-                      settings() == cfg, !self.menuOpen, !self.editing else { return false }
+                      settings() == cfg, !self.menuOpen, !self.editing,
+                      mic.confirmsSilence(through: deadline) else { return false }
                 self.pending = receiver
                 self.sent = receiver.terminate()
                 return self.sent
@@ -204,9 +228,30 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
 }
 
 if CommandLine.arguments.contains("--probe") {
-    print("Skydive instances:", instances().count)
-} else if Bundle.main.bundleURL.path == FileManager.default.homeDirectoryForCurrentUser
+    let apps = instances()
+    let matches = apps.count == 1 && snapshot(apps[0]).instance != nil &&
+        apps[0].bundleURL?.standardizedFileURL.path == expectedBundle &&
+        apps[0].executableURL?.path == expectedBundle + "/Contents/MacOS/Skydive"
+    print("Skydive instances:", apps.count, "supported target:", matches)
+} else if portable || Bundle.main.bundleURL.path == FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications/IdleReview.app").path {
+    guard let bundleID = Bundle.main.bundleIdentifier,
+          !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            .contains(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) else {
+        print("Another copy is already running. Quit Idle Review before opening this build.")
+        exit(1)
+    }
+    if portable {
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let value = Settings(seconds: settings()?.seconds ?? 60, keepOpen: true)
+            try JSONEncoder().encode(value).write(to: config, options: .atomic)
+        } catch {
+            print("Cannot prepare local settings:", error.localizedDescription)
+            exit(1)
+        }
+    }
     let app = NSApplication.shared
     let monitor = Monitor()
     app.delegate = monitor

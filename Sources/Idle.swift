@@ -39,12 +39,24 @@ struct SoundMeter {
         heard = heard || max(speech, whisper) >= 0.20
     }
 
+    private func fresh(at now: Double) -> Bool {
+        guard !invalid, let end = lastEnd,
+              (-0.1...0.5).contains(now - end), let classifiedEnd,
+              (-0.1...1.2).contains(now - classifiedEnd) else { return false }
+        return true
+    }
+
     mutating func read(at now: Double) -> Activity {
         defer { heard = false; invalid = false; received = false }
-        guard received, !invalid, let end = lastEnd,
-              (-0.1...0.5).contains(now - end), let classifiedEnd,
-              (-0.1...1.2).contains(now - classifiedEnd) else { return .unavailable }
+        guard received, fresh(at: now) else { return .unavailable }
         return heard ? .speech : .quiet
+    }
+
+    // Include a half-window beyond the cutoff so a word starting at the
+    // deadline can appear inside an overlapping classification window.
+    func confirmsSilence(through cutoff: Double, at now: Double) -> Bool {
+        guard !heard, fresh(at: now), let classifiedEnd, let lastEnd else { return false }
+        return min(lastEnd, classifiedEnd) >= cutoff + 0.5
     }
 }
 

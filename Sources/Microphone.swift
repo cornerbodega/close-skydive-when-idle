@@ -1,5 +1,6 @@
 import AVFoundation
 import SoundAnalysis
+import Synchronization
 
 func peakLevel(_ buffer: AVReadOnlyAudioPCMBuffer) -> Float {
     guard !buffer.format.isInterleaved else { return .nan }
@@ -15,74 +16,88 @@ func peakLevel(_ buffer: AVReadOnlyAudioPCMBuffer) -> Float {
     return peak
 }
 
-final class SpeechStream: NSObject, SNResultsObserving {
-    private let analyzer: SNAudioStreamAnalyzer
+// Analyzer calls are serialized separately from the callback state.
+// Callbacks never acquire the analyzer lock, including during shutdown.
+final class SpeechStream: NSObject, SNResultsObserving, Sendable {
+    private struct State {
+        var meter = SoundMeter()
+        var origin: Double?
+        var nextFrame: AVAudioFramePosition = 0
+        var failed = false
+        var finished = false
+    }
+
+    private let analyzer: Mutex<SNAudioStreamAnalyzer>
     private let queue = DispatchQueue(label: "local.idlereview.analysis")
     private let capacity = DispatchSemaphore(value: 16)
-    private let lock = NSLock()
-    private var meter = SoundMeter()
-    private var origin: Double?
-    private var nextFrame: AVAudioFramePosition = 0
-    private var failed = false
+    private let state = Mutex(State())
 
     init(format: AVAudioFormat) throws {
-        analyzer = SNAudioStreamAnalyzer(format: format)
+        analyzer = Mutex(SNAudioStreamAnalyzer(format: format))
         super.init()
-        let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
-        guard Set(["speech", "whispering"]).isSubset(of: request.knownClassifications)
-        else { throw CocoaError(.featureUnsupported) }
-        request.windowDuration = CMTime(seconds: 1, preferredTimescale: 16000)
-        request.overlapFactor = 0.5
-        try analyzer.add(request, withObserver: self)
+        try analyzer.withLock { analyzer in
+            let request = try SNClassifySoundRequest(classifierIdentifier: .version1)
+            guard Set(["speech", "whispering"]).isSubset(of: request.knownClassifications)
+            else { throw CocoaError(.featureUnsupported) }
+            request.windowDuration = CMTime(seconds: 1, preferredTimescale: 16000)
+            request.overlapFactor = 0.5
+            try analyzer.add(request, withObserver: self)
+        }
     }
 
     func submit(_ buffer: AVReadOnlyAudioPCMBuffer, start: Double) {
         let peak = peakLevel(buffer)
         let rate = buffer.format.sampleRate
-        lock.lock()
-        guard start.isFinite, capacity.wait(timeout: .now()) == .success else {
-            failed = true
-            lock.unlock()
-            return
-        }
-        if origin == nil { origin = start }
-        // Sample counts give contiguous positions despite hardware clock jitter.
-        let position = nextFrame
-        nextFrame += AVAudioFramePosition(buffer.frameLength)
-        meter.accept(start: start, duration: Double(buffer.frameLength) / rate, peak: peak)
-        lock.unlock()
-        queue.async { [weak self] in
-            guard let self else { return }
-            defer { capacity.signal() }
-            analyzer.analyze(AVAudioPCMBuffer(copying: buffer), atAudioFramePosition: position)
+        state.withLock { state in
+            guard !state.finished, !state.failed else { return }
+            guard start.isFinite, rate > 0, capacity.wait(timeout: .now()) == .success else {
+                state.failed = true
+                return
+            }
+            if state.origin == nil { state.origin = start }
+            let position = state.nextFrame
+            state.nextFrame += AVAudioFramePosition(buffer.frameLength)
+            state.meter.accept(start: start, duration: Double(buffer.frameLength) / rate, peak: peak)
+            queue.async { [self] in
+                defer { capacity.signal() }
+                analyzer.withLock {
+                    $0.analyze(AVAudioPCMBuffer(copying: buffer), atAudioFramePosition: position)
+                }
+            }
         }
     }
 
     func request(_ request: SNRequest, didProduce result: SNResult) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let result = result as? SNClassificationResult, let origin,
-              let speech = result.classification(forIdentifier: "speech"),
-              let whisper = result.classification(forIdentifier: "whispering")
-        else { failed = true; return }
-        meter.classify(end: origin + result.timeRange.end.seconds,
-                       speech: speech.confidence, whisper: whisper.confidence)
+        state.withLock { state in
+            guard let result = result as? SNClassificationResult, let origin = state.origin,
+                  let speech = result.classification(forIdentifier: "speech"),
+                  let whisper = result.classification(forIdentifier: "whispering")
+            else { state.failed = true; return }
+            state.meter.classify(end: origin + result.timeRange.end.seconds,
+                                 speech: speech.confidence, whisper: whisper.confidence)
+        }
     }
 
     func request(_ request: SNRequest, didFailWithError error: Error) {
-        lock.lock()
-        failed = true
-        lock.unlock()
+        state.withLock { $0.failed = true }
     }
 
     func read(at now: Double) -> Activity {
-        lock.lock()
-        defer { lock.unlock() }
-        return failed ? .unavailable : meter.read(at: now)
+        state.withLock { $0.failed ? .unavailable : $0.meter.read(at: now) }
+    }
+
+    func confirmsSilence(through cutoff: Double, at now: Double) -> Bool {
+        state.withLock { !$0.failed && !$0.finished && $0.meter.confirmsSilence(through: cutoff, at: now) }
     }
 
     func finish() {
-        queue.sync { analyzer.completeAnalysis(); analyzer.removeAllRequests() }
+        state.withLock { $0.finished = true }
+        queue.sync {
+            analyzer.withLock {
+                $0.completeAnalysis()
+                $0.removeAllRequests()
+            }
+        }
     }
 }
 
@@ -113,6 +128,11 @@ final class Microphone {
             : .unavailable
         misses = result == .unavailable ? misses + 1 : 0
         return result
+    }
+
+    func confirmsSilence(through cutoff: Double) -> Bool {
+        let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+        return engine.isRunning && stream?.confirmsSilence(through: cutoff, at: now) == true
     }
 
     func stop() {

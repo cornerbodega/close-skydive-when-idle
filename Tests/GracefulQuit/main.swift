@@ -68,7 +68,7 @@ func stillSame() -> Bool {
     return now.isEqual(receiver) && startDate() == launch && !receiver.isTerminated
 }
 
-func attempt(_ work: Work, changed: Bool = false, held: Bool = false) -> QuitResult {
+@MainActor func attempt(_ work: Work, changed: Bool = false, held: Bool = false) -> QuitResult {
     var settings = cfg
     settings.keepOpen = held
     var policy = IdlePolicy(threshold: Double(settings.seconds))

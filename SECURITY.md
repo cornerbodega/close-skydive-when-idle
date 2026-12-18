@@ -1,0 +1,29 @@
+# Security and privacy review
+
+Idle Review is an unsandboxed local macOS app. Review the source before running it. A local ad hoc signature allows macOS to identify the build. It provides no third-party publisher verification or notarization.
+
+## What the app can do
+
+| Capability | Implementation and limits |
+| --- | --- |
+| Read the default microphone | [Microphone.swift](Sources/Microphone.swift) uses AVAudioEngine and Apple Sound Analysis in memory. No transcription, network client, telemetry or audio file writer. Skydive’s own mute control does not mute this separate input. |
+| Detect speech | [Idle.swift](Sources/Idle.swift) checks continuity and classifier timestamps. Missing input, stale data and scheduling gaps invalidate the timer. It cannot tell who spoke. |
+| Discover apps and request quit | [main.swift](Sources/main.swift) filters NSWorkspace applications. [Quit.swift](Sources/Quit.swift) rechecks one bundle ID, paths, PID and launch date. These checks protect against accidental targeting. They do not authenticate code against a malicious replacement in the same account. |
+| Decide when to quit | Keep Open blocks dispatch. The app cannot observe Skydive work state and passes unknown, which permits a normal quit. A simulated busy veto is covered in tests. The helper does not press Stop, synthesize input, invoke a shell to quit apps or send process-group signals. |
+| Store local state | Settings include an integer interval and Keep Open. The latest status can reveal speech activity, PIDs and request or exit times. It is a single overwritten file. No speech content is stored. |
+| Start at login | [install.sh](install.sh) installs a per-user LaunchAgent. No sudo, daemon, login credentials, remote downloads or changes to macOS security settings. |
+
+The app requests microphone permission through the IR menu. No Accessibility, Screen Recording, Input Monitoring or Full Disk Access is needed. To stop monitoring, check Keep Open or quit Idle Review.
+
+## Files and lifecycle
+
+- A source build writes to `build/`. The optional speech test generates an artificial voice file with the macOS say utility and deletes it on exit. The live app never writes audio.
+- `make try` launches the built app locally. Its state is in `build/Trial/`. No agent is registered. The same automatic quit logic is used.
+- `make install` creates `~/Applications/IdleReview.app`, `~/Library/Application Support/IdleReview/` and `~/Library/LaunchAgents/local.skydive.idlereview.plist`. The app support folder holds settings.json and status. The job calls /usr/bin/open at login. The installer refuses existing destinations and attempts to remove newly created items if setup fails.
+- [Removal instructions](README.md#installation-and-removal) cover the app, login job and state. Revoke microphone access separately in System Settings if desired.
+
+## Review without live access
+
+Inspect the [Makefile](Makefile) first. Run `make check` on a compatible Mac for synthetic audio, simulated targeting, a disposable child process quit and a staged installer failure. This does not establish that your Mac will detect every spoken word. [Live checks](TESTING.md) require an explicit microphone grant and can close a real Skydive session.
+
+For safety reports, include the release or commit, macOS and Swift versions, expected behavior and a minimal reproduction. Redact personal filesystem paths, identifiers and sensitive task details. Avoid posting sensitive reports on a public issue tracker.

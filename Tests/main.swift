@@ -3,7 +3,7 @@ import AVFoundation
 let app = Instance(pid: 42, launched: Date(timeIntervalSince1970: 1))
 let replacement = Instance(pid: 42, launched: Date(timeIntervalSince1970: 2))
 var policy = IdlePolicy()
-func tick(_ second: Int, _ audio: Activity = .quiet,
+@MainActor func tick(_ second: Int, _ audio: Activity = .quiet,
           _ instance: Instance? = app) -> Status {
     policy.tick(instance, at: Double(100 + second), audio: audio)
 }
@@ -29,7 +29,7 @@ pcm.frameLength = 2048
 for channel in 0...1 {
     for j in 0..<2048 { pcm.floatChannelData![channel][j] = 0.0001 }
 }
-func peak() -> Float { peakLevel(AVReadOnlyAudioPCMBuffer(copying: pcm)) }
+@MainActor func peak() -> Float { peakLevel(AVReadOnlyAudioPCMBuffer(copying: pcm)) }
 let quiet = peak()
 precondition(quiet == 0.0001)
 pcm.floatChannelData![1][2047] = -0.1
@@ -65,6 +65,32 @@ labels.classify(end: 2, speech: .nan, whisper: 0)
 precondition(labels.read(at: 2) == .unavailable)
 print("PASS missing and invalid classifications, loud non-speech and quiet whisper")
 
+// The deadline falls between analysis results. A delayed word must veto quit.
+var boundary = SoundMeter()
+for half in 1...60 {
+    let end = Double(half) / 2
+    boundary.accept(start: end - 0.5, duration: 0.5, peak: 0.03)
+    if end >= 1 && end < 30 { boundary.classify(end: end, speech: 0, whisper: 0) }
+}
+precondition(boundary.read(at: 30) == .quiet)
+precondition(!boundary.confirmsSilence(through: 30, at: 30))
+var uninterrupted = boundary
+boundary.classify(end: 30, speech: 0.97, whisper: 0)
+boundary.accept(start: 30, duration: 0.5, peak: 0.03)
+boundary.classify(end: 30.5, speech: 0, whisper: 0)
+precondition(!boundary.confirmsSilence(through: 30, at: 30.5))
+precondition(boundary.read(at: 30.5) == .speech)
+uninterrupted.classify(end: 30, speech: 0, whisper: 0)
+precondition(!uninterrupted.confirmsSilence(through: 30, at: 30))
+uninterrupted.accept(start: 30, duration: 0.5, peak: 0.03)
+uninterrupted.classify(end: 30.5, speech: 0, whisper: 0)
+precondition(uninterrupted.confirmsSilence(through: 30, at: 30.5))
+precondition(!uninterrupted.confirmsSilence(through: 30, at: 32))
+uninterrupted.accept(start: 30.5, duration: 0.5, peak: 0.04)
+uninterrupted.classify(end: 31, speech: 0, whisper: 0.75)
+precondition(!uninterrupted.confirmsSilence(through: 30, at: 31))
+print("PASS late deadline speech, overlapping confirmation, stale audio and last-moment whisper")
+
 let mono = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
 let tone = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: 4000)!
 tone.frameLength = 4000
@@ -94,7 +120,7 @@ func check(_ group: [ProcessSnapshot] = [host, sky, agent], _ settings: Settings
     QuitCheck(status: status, processes: group, settings: settings, work: work)
 }
 var requests = [ProcessSnapshot]()
-func run(_ first: QuitCheck, _ fresh: QuitCheck? = nil) -> QuitResult {
+@MainActor func run(_ first: QuitCheck, _ fresh: QuitCheck? = nil) -> QuitResult {
     first.evaluate(for: app, recheck: { fresh ?? first }, requestQuit: {
         requests.append($0)
         return true

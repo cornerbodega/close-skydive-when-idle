@@ -2,6 +2,8 @@
 
 Idle Review is a macOS menu bar app that asks Skydive to quit after a stretch of silence. You choose how long to wait.
 
+[Try without installing](TESTING.md) · [Review permissions and behavior](SECURITY.md) · [Install](#quick-start)
+
 ## Why I built it
 
 It’s easy to ask Skydive a question, get an answer, and go back to typing without remembering to quit. I want to spend my usage allowance talking to Skydive and getting work done. I don’t want to spend it because I forgot to close the app.
@@ -27,7 +29,7 @@ For example, with a 60-second interval, speaking again after 45 seconds resets t
 
 ## How well does it work?
 
-In two live runs on one Mac with the interval set to 30 seconds, Idle Review requested a normal quit and observed Skydive exit one second later each time. For the second run, we reopened Skydive and stayed silent. The same watcher picked it up automatically, and Skydive exited about 34 seconds after launch.
+An earlier build completed two live runs on one Mac with the interval set to 30 seconds. Idle Review requested a normal quit and observed Skydive exit one second later each time. For the second run, we reopened Skydive and stayed silent. The same watcher picked it up automatically, and Skydive exited about 34 seconds after launch.
 
 Those runs verified the quit and restart behavior. We haven’t measured how much usage or battery power it saves. The classifier can miss quiet speech or pick up a voice from a video, so the timing can vary.
 
@@ -43,7 +45,9 @@ make probe
 make stage
 ```
 
-The probe reports running instances by bundle identifier. Start Skydive first if you want to check discovery. Staging writes a preview to a temporary directory under `build/`. These commands do not register a login job, start microphone capture or quit Skydive.
+The probe checks the running instance, bundle ID, launch information and paths. Open Skydive first if you want to check discovery. Staging writes a preview under `build/`. These commands do not register a login job, start microphone capture or quit Skydive.
+
+To try it before installing, follow [the local test walkthrough](TESTING.md). Quit any running copy of Idle Review before installing.
 
 Review [install.sh](install.sh) before running the installer.
 
@@ -60,7 +64,7 @@ make install
 
 The watcher polls running apps once a second. It requires exactly one fully launched `com.openai.sky.dive` at `~/.codex/skydive/Skydive.app`. It rechecks the process ID, launch time, bundle and executable paths, microphone permission and settings before asking that instance to [quit normally](https://developer.apple.com/documentation/appkit/nsrunningapplication/terminate%28%29). A different install path or ambiguous identity prevents dispatch.
 
-The request closes the whole Skydive process. It does not target ChatGPT or other agent processes. Work that depends on Skydive can still be interrupted. There is no force quit or repeated quit loop. The helper stays resident for the next launch and starts a fresh timer for a new process. Sessions sharing a process can share its timer.
+The quit request applies to the whole Skydive process. Skydive can refuse it. The helper does not target ChatGPT or other agent processes. Work that depends on Skydive can still be interrupted. There is no force quit or repeated quit loop. The helper stays resident for the next launch and starts a fresh timer for a new process. Sessions sharing a process can share its timer.
 
 Use this command to check the latest result.
 
@@ -75,6 +79,7 @@ Look for `requestSent` and `observedExit` with the same PID. Each includes a Uni
 - Apple's on-device [Sound Analysis](https://developer.apple.com/documentation/soundanalysis) classifier processes transient microphone buffers. The helper saves and transmits no audio, produces no transcript and uses no Accessibility, Screen Recording or Input Monitoring permissions.
 - While enabled, the default microphone can remain active whenever Skydive is running, even if Skydive is hidden or muted. The local status file includes process IDs, current detector state and the latest quit result. It is overwritten in place.
 - One-second analysis windows overlap by half. Speech or whispering confidence of at least 0.20 resets the timer. This heuristic can miss soft speech or count another person or media playback. It cannot identify the speaker.
+- The helper waits for classification to cover at least half a second beyond the deadline and checks for newly detected speech immediately before requesting quit. Expect a short delay. Speech beginning during dispatch can still arrive too late.
 - Invalid, missing or stale audio and long scheduling gaps restart the timer. Timing is approximate. The helper cannot infer work completion from silence. It is independent of Skydive custom instructions.
 
 ## Installation and removal
@@ -91,7 +96,11 @@ Move the app, its LaunchAgent plist and `~/Library/Application Support/IdleRevie
 
 ## Verification
 
+Run `make check` to build with Swift 6 strict concurrency and warnings as errors, run the tests below and check installer rollback. It launches only a disposable fixture as a GUI app. No live microphone is used.
+
 - `make test` checks synthetic audio, simulated time, activity resets, adjustable intervals, Keep Open and target identity.
+- `make test-speech` uses macOS speech synthesis to create a short fixture under `build/`, runs the real classifier and deletes the fixture.
+- `make test-install` deliberately fails a staged install, checks cleanup and verifies safe settings on a second staged install.
 - `make test-quit` starts a disposable windowless app in a logged-in Mac desktop session. It verifies blocked cases, then sends one real normal quit to that child alone and checks its termination callback and exit code. No microphone input is used.
 - `make stage` checks the installer in a temporary home directory. Login environments and future Skydive builds may differ.
 
