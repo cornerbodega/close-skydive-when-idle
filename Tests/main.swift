@@ -13,7 +13,8 @@ print("PASS microphone check detects speech, times out and rejects missing input
 
 let app = Instance(pid: 42, launched: Date(timeIntervalSince1970: 1))
 let replacement = Instance(pid: 42, launched: Date(timeIntervalSince1970: 2))
-var policy = IdlePolicy()
+precondition(IdlePolicy().threshold == 30)
+var policy = IdlePolicy(threshold: 60)
 @MainActor func tick(_ second: Int, _ audio: Activity = .quiet,
           _ instance: Instance? = app) -> Status {
     policy.tick(instance, at: Double(100 + second), audio: audio)

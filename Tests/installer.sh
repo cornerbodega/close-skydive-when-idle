@@ -26,8 +26,8 @@ echo "PASS rollback of staged app, settings and job after injected failure"
 /bin/bash install.sh --stage
 settings=(build/Stage*/Library/Application\ Support/IdleReview/settings.json)
 [[ $(plutil -extract keepOpen raw "${settings[0]}") == false ]]
-[[ $(plutil -extract seconds raw "${settings[0]}") == 60 ]]
-echo "PASS monitoring enabled and 60-second interval"
+[[ $(plutil -extract seconds raw "${settings[0]}") == 30 ]]
+echo "PASS monitoring enabled and 30-second interval"
 
 code=0
 /bin/bash progress.sh --run /bin/bash -c '/bin/bash progress.sh "Testing slow step"; sleep 2.5; exit 17' > ticks || code=$?
@@ -37,6 +37,10 @@ grep -Fq '[2s elapsed] Testing slow step' ticks
 echo "PASS per-second progress and failure propagation"
 
 export HOME="${settings[0]%/Library/*}"
+INTERVAL=47 /bin/bash control.sh save
+[[ $(plutil -extract seconds raw "${settings[0]}") == 47 ]]
+[[ $(plutil -extract keepOpen raw "${settings[0]}") == false ]]
+if INTERVAL=0 /bin/bash control.sh save; then exit 1; fi
 export PATH="$root/bin:$PATH"
 cat > bin/ps <<'SH'
 #!/bin/bash
@@ -67,11 +71,14 @@ fi
 touch "$HOME/.registered"
 if [[ $FAKE_LAUNCH == ready ]]; then
     state="$HOME/Library/Application Support/IdleReview"
-    echo "monitor=123 setup=$(cat "$state/setup-id") readiness=standby skydive=0 seconds=60 keepOpen=false work=unknown state=Waiting for Skydive last=started" > "$state/status"
+    echo "monitor=123 setup=$(cat "$state/setup-id") readiness=standby menu=onscreen skydive=0 seconds=30 keepOpen=false work=unknown state=Waiting for Skydive last=started" > "$state/status"
 fi
 SH
 cat > bin/sleep <<'SH'
 #!/bin/bash
+if [[ -f "$HOME/next-report" ]]; then
+    mv "$HOME/next-report" "$HOME/Library/Application Support/IdleReview/status"
+fi
 exit 0
 SH
 cat > bin/open <<'SH'
@@ -82,10 +89,37 @@ SH
 chmod +x bin/launchctl bin/sleep bin/open
 export IDLE_PROGRESS_DIR="$root/progress"
 mkdir "$IDLE_PROGRESS_DIR"
-printf 'all:\n\t@true\n' > Makefile
+printf 'all test-quit:\n\t@true\n' > Makefile
 [[ $(command -v launchctl) == "$root/bin/launchctl" && $(command -v open) == "$root/bin/open" ]]
 HOME="$root/Ready" FAKE_LAUNCH=ready /bin/bash install.sh > result
 grep -Fq 'Setup complete' result
+(
+    export HOME="$root/Ready"
+    status="$HOME/Library/Application Support/IdleReview/status"
+    report='monitor=123 setup=run readiness=monitoring menu=onscreen opened=false remaining=29 skydive=201 seconds=30 keepOpen=false state=Listening last=started'
+    echo "${report/onscreen/unconfirmed}" > "$status"
+    if /bin/bash control.sh wait run > result 2>&1; then exit 1; fi
+    grep -Fq 'visibility unconfirmed' result
+    echo "${report/seconds=30/seconds=60}" > "$status"
+    if /bin/bash control.sh wait run > result 2>&1; then exit 1; fi
+    grep -Fq 'Expected 30s' result
+    for exited in 202 201; do
+        echo "$report" > "$status"
+        echo "monitor=123 skydive=0 state=Waiting last=requestSent-201-100 observedExit-$exited-101" > "$HOME/next-report"
+        code=0
+        /bin/bash control.sh wait run > result 2>&1 || code=$?
+        if [[ $exited == 201 ]]; then
+            [[ $code == 0 ]]
+            grep -Fq 'observed exit for Skydive PID 201' result
+        else
+            [[ $code != 0 ]]
+        fi
+    done
+    echo "$report" > "$status"
+    INTERVAL=30 /bin/bash control.sh interval > result
+    grep -Fq 'Helper interval: 30 seconds' result
+)
+echo 'PASS menu visibility guard, interval mismatch, CLI settings and matching live exit evidence'
 export HOME="$root/Timeout"
 if FAKE_LAUNCH=timeout /bin/bash install.sh > result 2>&1; then exit 1; fi
 grep -Fq 'launch is unconfirmed' result
@@ -93,3 +127,33 @@ grep -Fq 'launch is unconfirmed' result
 /bin/bash control.sh start > result
 grep -Fq 'Waiting for Skydive' result
 echo "PASS simulated login launch, readiness timeout and manual start"
+
+# Substitute an inert script for the executable before exercising the update path.
+export HOME="$root/Ready"
+unset INTERVAL
+state="$HOME/Library/Application Support/IdleReview"
+helper=build/IdleReview.app/Contents/MacOS/IdleReview
+cat > "$helper" <<'SH'
+#!/bin/bash
+[[ $1 == --stop-helper ]]
+SH
+chmod +x "$helper"
+codesign --force --sign - build/IdleReview.app
+cat > bin/open <<'SH'
+#!/bin/bash
+set -eu
+[[ $1 == "$HOME/Applications/IdleReview.app" ]]
+state="$HOME/Library/Application Support/IdleReview"
+seconds=$(plutil -extract seconds raw "$state/settings.json")
+echo "monitor=123 setup=$(cat "$state/setup-id") readiness=standby menu=onscreen seconds=$seconds keepOpen=false state=Waiting last=started" > "$state/status"
+SH
+for pair in 5:60:30 5:47:47 6:60:60; do
+    version=${pair%%:*}
+    rest=${pair#*:}
+    plutil -replace CFBundleVersion -string "$version" "$HOME/Applications/IdleReview.app/Contents/Info.plist"
+    printf '{"seconds":%d,"keepOpen":false,"extra":"preserve"}' "${rest%:*}" > "$state/settings.json"
+    /bin/bash install.sh --update > result
+    [[ $(plutil -extract seconds raw "$state/settings.json") == "${rest#*:}" ]]
+    [[ $(plutil -extract extra raw "$state/settings.json") == preserve ]]
+done
+echo 'PASS isolated upgrade migrates legacy 60 once and retains custom settings'

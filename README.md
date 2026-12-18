@@ -16,7 +16,7 @@ That’s why the timer follows speech. I can spend the next hour typing or movin
 
 ## What it does
 
-Once enabled, Idle Review watches for Skydive each time it opens. The default silence interval is **60 seconds**. You can change it in the **IR** menu. When the timer runs out, Idle Review asks only Skydive to quit, checks whether it exited, and waits for the next launch. ChatGPT and separate agents receive no quit request.
+Once enabled, Idle Review watches for Skydive each time it opens. The default silence interval is **30 seconds**. Change it in the **IR** menu or run `make interval INTERVAL=30` with your preferred number of seconds. When the timer runs out, Idle Review asks only Skydive to quit, checks whether it exited, and waits for the next launch. ChatGPT and separate agents receive no quit request.
 
 **Choose IR → Stop Monitoring when Skydive still has work to do.** Silence can also mean you’re waiting for Skydive to finish. Idle Review can’t tell the difference. With monitoring on, it can interrupt a running task or a pending approval.
 
@@ -24,10 +24,10 @@ Once enabled, Idle Review watches for Skydive each time it opens. The default si
 
 1. **Watch for Skydive.** A login job starts Idle Review. The helper checks once a second for a matching Skydive process.
 2. **Listen locally.** With your permission, Apple’s on-device sound classifier checks the microphone for speech and whispers. Idle Review never saves or sends audio.
-3. **Count quiet seconds.** The menu bar counts down to quit. Speech resets the clock. Typing and mouse movement leave it running, even inside Skydive. Choose **Restart Countdown** for another full interval.
+3. **Count quiet seconds.** Hover over **IR** for the countdown. Speech resets the clock. Typing and mouse movement leave it running, even inside Skydive. Choose **Restart Countdown** for another full interval.
 4. **Request a normal quit.** At the deadline, the helper checks the target again. If the process changed, the audio became unreliable, or you stopped monitoring, it holds off. It never force-quits an app.
 
-For example, with a 60-second interval, speaking again after 45 seconds resets the clock. Once you finish speaking, you get another full minute before Idle Review asks Skydive to quit.
+For example, speaking again after 25 seconds resets the default countdown. Once you finish speaking, you get another 30 seconds before Idle Review asks Skydive to quit.
 
 ## How well does it work?
 
@@ -41,7 +41,7 @@ The build targets **macOS 26 or later**. Use the Xcode Command Line Tools with a
 
 On macOS 26 the helper uses the standard AVAudioEngine tap. Builds made with a macOS 27 or newer SDK use the read-only tap when running on macOS 27 or later. Both paths use the same local speech classifier and quit checks. Both buffer paths passed synthetic tests on Apple silicon with macOS 27.2.1. A live macOS 26 check is pending.
 
-Fresh installs start monitoring with a **60-second** interval. If microphone access was already granted, a quiet Skydive session can close automatically. Finish any work first and quit any running copy of Idle Review. To preview with monitoring stopped, follow [the local walkthrough](TESTING.md).
+Fresh installs start monitoring with a **30-second** interval. A quiet Skydive session can close automatically during setup. Finish any work first. To preview with monitoring stopped, follow [the local walkthrough](TESTING.md).
 
 From the repository root, run the [installer](install.sh) as your normal login user.
 
@@ -49,11 +49,13 @@ From the repository root, run the [installer](install.sh) as your normal login u
 make install
 ```
 
-For an existing installation with its login job still registered, run `make update` instead. This builds and stages the app, asks only Idle Review to quit, backs up its bundle, and opens the replacement with your saved settings. Finish any Skydive work first. Monitoring can resume automatically.
+For an existing installation with its login job still registered, run **`make update INTERVAL=30`** instead. It backs up the helper and settings, restarts Idle Review and preserves your monitoring preference. Plain `make update` migrates 60 seconds to 30 once for builds 1–5. Those builds cannot distinguish an intentional 60 from the original default. Use `make update INTERVAL=60` to keep it. Other intervals are preserved.
 
 Setup prints the current step and total elapsed time every second during waits. Keep the Mac unlocked. When monitoring is enabled, Idle Review requests microphone access automatically if macOS has no decision yet. Choose **Allow** to proceed. The helper retries once after 15 seconds if access is still undecided. It cannot tell whether the prompt is visible or force macOS to show another one.
 
-With permission, setup briefly uses the microphone even if Skydive is closed. It waits for a fresh result from the on-device classifier. Audio stays in memory on this Mac. You do not need to speak. **Setup complete** requires a matching report from the installed process for this run, a registered login job and either standby after that check or a working countdown for a verified Skydive instance. Standby means the helper is waiting with the microphone off. It does not prove that a future Skydive build will be recognized or quit.
+With permission, setup briefly checks for a fresh local audio classification even if Skydive is closed. Audio stays in memory on this Mac. Setup checks the login job, helper process, active interval and IR button visibility reported by AppKit. AppKit can report window position and occlusion, but cannot prove you can see or click the button. Open IR once, close it and run `make status` for confirmation that the menu opened.
+
+Setup also drives 30 simulated quiet seconds against a disposable app and checks its real exit. When Skydive is already being monitored, setup watches for a normal quit request and observed exit for that same PID. It waits up to the interval plus 20 seconds, capped at two minutes. Speech resets the countdown and an open IR menu defers quitting. If Skydive is absent, setup reports standby with the microphone off. **A live quit remains unverified in standby.** Run `make verify` and open an expendable session to observe a real countdown and exit. The observer never sends a quit request itself.
 
 ### If setup stops short
 
@@ -66,14 +68,16 @@ With permission, setup briefly uses the microphone even if Skydive is closed. It
 
 | Action | Effect |
 | --- | --- |
-| **IR → Stop Monitoring** | Releases the microphone, clears the countdown and stops checking for Skydive. **IR Off** stays available. |
+| **IR → Stop Monitoring** | Releases the microphone, clears the countdown and stops checking for Skydive. **IR** stays available. |
 | **IR → Start Monitoring** | Resumes with a fresh countdown once Skydive and the microphone are ready. The setting survives login. |
 | **IR → Set Silence Interval…** | Saves any positive whole number of seconds. |
 | **IR → Quit Idle Review** or `make stop` | Quits the helper itself until you reopen it or log in again. Leaves Skydive running. |
 | `make start` | Reopens the installed helper with its saved settings. |
 | `make status` | Checks the installed process and shows its latest report, even if the menu bar is crowded. |
+| `make interval INTERVAL=30` | Saves the interval without the menu and waits for the helper to report it. |
+| `make verify` | Watches the current or next session until a matching quit and exit. Control-C stops observation. |
 
-**IR –** can mean the helper is waiting for Skydive. **IR ?** indicates a problem or missing permission. Open the menu for details. A countdown means speech detection is running. To test speech separately, stop monitoring and choose **Check Microphone (10s)**. Speak a sentence, then reopen the menu for the result. This optional check can use the mic with Skydive closed and never requests a quit.
+The menu bar label stays compact at **IR**. If it is missing, reveal the menu bar and free space near the clock. Use the Terminal commands above even if IR is hidden. To test speech separately, stop monitoring and choose **Check Microphone (10s)**. Speak a sentence, then reopen the menu for the result. This optional check can use the mic with Skydive closed and never requests a quit.
 
 ## What happens at the deadline
 

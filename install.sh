@@ -8,6 +8,11 @@ fi
 token=""
 label=local.skydive.idlereview
 phase() { /bin/bash progress.sh "$1"; }
+check_quit() {
+    phase 'Checking a 30-second simulated deadline and normal exit of a disposable app'
+    make -s test-quit
+    echo 'Disposable app quit confirmed. Live Skydive exit remains unverified. Run make verify to observe it.'
+}
 begin_setup() {
     token=$(uuidgen | tr '[:lower:]' '[:upper:]')
     (set -C; printf '%s' "$token" > "$state/setup-id") || {
@@ -31,7 +36,7 @@ finish_setup() {
         echo 'Could not confirm login registration. Check Login Items in System Settings.' >&2
         return 1
     }
-    echo 'Setup complete. Use the IR menu to stop or start monitoring and change the interval.'
+    echo 'Setup complete. Use make verify to observe another Skydive session.'
 }
 update_app() {
     phase 'Checking the existing helper, saved settings and login job'
@@ -50,6 +55,13 @@ update_app() {
     }
     phase 'Building the replacement helper with the local SDK'
     make -s all
+    check_quit
+    version=$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+    if [[ -z ${INTERVAL:-} && $version =~ ^[1-5]$ && $(plutil -extract seconds raw "$state/settings.json") == 60 ]]; then
+        echo 'Migrating the previous 60s interval to 30s. Use make interval INTERVAL=60 to restore it.'
+        export INTERVAL=30
+    fi
+    if [[ -n ${INTERVAL:-} ]]; then /bin/bash control.sh validate; fi
     phase 'Staging and verifying the replacement before stopping Idle Review'
     backup=$(mktemp -d "$home/Applications/.IdleReview-update.XXXXXXXX")
     ditto build/IdleReview.app "$backup/new.app"
@@ -58,6 +70,8 @@ update_app() {
     trap clear_setup EXIT
     phase 'Requesting a normal quit of the installed Idle Review helper only'
     build/IdleReview.app/Contents/MacOS/IdleReview --stop-helper
+    cp "$state/settings.json" "$backup/settings.json"
+    if [[ -n ${INTERVAL:-} ]]; then /bin/bash control.sh save; fi
     phase 'Replacing Idle Review and retaining the previous bundle'
     mv "$app" "$backup/previous.bundle"
     if ! mv "$backup/new.app" "$app"; then
@@ -98,9 +112,10 @@ for path in "$app" "$agent" "$state"; do
     fi
 done
 if [[ ${1:-} != --stage ]]; then
-    echo 'Monitoring starts enabled. With microphone access, 60 seconds of silence can interrupt Skydive work.'
+    echo 'Monitoring starts enabled. With microphone access, 30 seconds of silence can interrupt Skydive work.'
     phase 'Checking the local build and macOS SDK'
     make -s all
+    check_quit
 fi
 phase 'Verifying the app signature and preparing user folders'
 codesign --verify --strict build/IdleReview.app
@@ -128,7 +143,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -m 700 "$state"
 createdState=true
-printf '%s\n' '{"seconds":60,"keepOpen":false}' > "$state/settings.json"
+printf '%s\n' '{"seconds":30,"keepOpen":false}' > "$state/settings.json"
 phase "Copying and verifying $app"
 mkdir "$app"
 createdApp=true

@@ -24,7 +24,7 @@ make probe
 make try
 ```
 
-Expect one instance and `supported target: true`. If it says false, check the app path in the [README](README.md#what-happens-at-the-deadline). The menu bar should show **IR Off**. Check for **Local build • No login job** in its menu. The local build uses `build/Trial/` for its settings and current status. Every time you launch this build with `make try`, monitoring starts stopped.
+Expect one instance and `supported target: true`. If it says false, check the app path in the [README](README.md#what-happens-at-the-deadline). The menu bar should show **IR**. Check for **Monitoring stopped** and **Local build • No login job** in its menu. The local build uses `build/Trial/` for its settings and current status. Every time you launch this build with `make try`, monitoring starts stopped.
 
 Choose **Enable Microphone…** if shown. Authorize only if you want the live test. Choose **Set Silence Interval…** and enter 30 seconds. Close the menu after each action. An open menu defers quit. To follow the current status in another Terminal window, run this from the same project folder and stop it with Control-C.
 

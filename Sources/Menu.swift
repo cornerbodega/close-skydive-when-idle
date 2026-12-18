@@ -53,7 +53,7 @@ struct MenuSummary: View {
 final class MenuHeader {
     let item = NSMenuItem()
     private let host = NSHostingView(rootView: MenuSummary(message: "Starting…", remaining: nil,
-                                                           seconds: 60, held: true, checking: false))
+                                                           seconds: 30, held: true, checking: false))
     init() {
         host.frame.size = host.fittingSize
         item.view = host

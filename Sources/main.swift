@@ -54,6 +54,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastStatus = ""
     var editing = false
     var menuOpen = false
+    private var menuOpened = false
     var sent = false
     private var cutoff: Double?
     private var settingsError = false
@@ -84,13 +85,34 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Idle Review", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
+        item.isVisible = true
+        item.button?.title = "IR"
+        item.button?.setAccessibilityLabel("Idle Review")
         RunLoop.main.add(Timer(timeInterval: 1, target: self, selector: #selector(update),
                                userInfo: nil, repeats: true), forMode: .common)
         update()
     }
 
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) {
+        menuOpen = true
+        menuOpened = true
+    }
     func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+
+    private var menuState: String {
+        guard item.isVisible, item.menu != nil, let button = item.button,
+              !button.isHiddenOrHasHiddenAncestor, !button.visibleRect.isEmpty,
+              let window = button.window, window.isVisible, let screen = window.screen else {
+            return "unconfirmed"
+        }
+        let rect = window.convertToScreen(button.convert(button.bounds, to: nil))
+        guard screen.frame.contains(rect), !rect.isEmpty else { return "unconfirmed" }
+        if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea,
+           rect.maxY > left.minY && rect.minX < right.minX && rect.maxX > left.maxX {
+            return "unconfirmed"
+        }
+        return window.occlusionState.contains(.visible) ? "onscreen" : "unconfirmed"
+    }
 
     @objc func authorize() {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined,
@@ -214,7 +236,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.messageText = "Silence interval in seconds"
         alert.informativeText = "Enter a positive whole number. Stop monitoring to protect ongoing Skydive work."
-        let field = NSTextField(string: String(settings()?.seconds ?? 60))
+        let field = NSTextField(string: String(settings()?.seconds ?? 30))
         field.frame.size = NSSize(width: 220, height: 24)
         alert.accessoryView = field
         alert.addButton(withTitle: "Save")
@@ -241,15 +263,12 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func show(_ label: String, _ state: String, remaining: Int? = nil, readiness: String = "pending") {
-        item.button?.attributedTitle = NSAttributedString(string: label, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
-        ])
-        item.button?.toolTip = state
+        item.button?.toolTip = "\(label) • \(state)"
         let cfg = settings()
         let checking = speechCheck != nil
-        header.display(state, remaining: remaining, seconds: checking ? 10 : cfg?.seconds ?? 60,
+        header.display(state, remaining: remaining, seconds: checking ? 10 : cfg?.seconds ?? 30,
                        held: cfg?.keepOpen ?? true, checking: checking)
-        let line = "monitor=\(getpid()) setup=\(setupID) readiness=\(readiness) skydive=\(current?.pid ?? 0) seconds=\(cfg?.seconds ?? 0) keepOpen=\(cfg?.keepOpen ?? true) work=unknown state=\(state) last=\(lastEvent)"
+        let line = "monitor=\(getpid()) setup=\(setupID) readiness=\(readiness) menu=\(menuState) opened=\(menuOpened) remaining=\(remaining.map(String.init) ?? "-") skydive=\(current?.pid ?? 0) seconds=\(cfg?.seconds ?? 0) keepOpen=\(cfg?.keepOpen ?? true) work=unknown state=\(state) last=\(lastEvent)"
         if line != lastStatus {
             do {
                 try (line + "\n").write(to: directory.appendingPathComponent("status"), atomically: true, encoding: .utf8)
@@ -432,7 +451,7 @@ if CommandLine.arguments.contains("--stop-helper") {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            let value = Settings(seconds: settings()?.seconds ?? 60, keepOpen: true)
+            let value = Settings(seconds: settings()?.seconds ?? 30, keepOpen: true)
             try JSONEncoder().encode(value).write(to: config, options: .atomic)
         } catch {
             print("Cannot prepare local settings:", error.localizedDescription)

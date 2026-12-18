@@ -66,7 +66,7 @@ enum Status: Equatable {
 
 struct IdlePolicy {
     let threshold: Double
-    init(threshold: Double = 60) { self.threshold = threshold }
+    init(threshold: Double = 30) { self.threshold = threshold }
     private var instance: Instance?
     private var since: Double?
     private var previous: Double?
