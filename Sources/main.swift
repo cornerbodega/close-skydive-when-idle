@@ -29,9 +29,14 @@ func settings() -> Settings? {
 @MainActor
 final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let detail = NSMenuItem(), hold = NSMenuItem(), interval = NSMenuItem(), enable = NSMenuItem()
+    private let header = MenuHeader()
+    private let hold = NSMenuItem(), interval = NSMenuItem(), enable = NSMenuItem()
+    private let checkItem = NSMenuItem(), checkResult = NSMenuItem(), restart = NSMenuItem()
+    private var speechCheck: SpeechCheck?
+    private var now: Double { AVAudioTime.seconds(forHostTime: mach_continuous_time()) }
     var policy = IdlePolicy()
     var current: Instance?
+    private var verified = false
     var pending: NSRunningApplication?
     var microphone: Microphone?
     var lastEvent = "started"
@@ -46,18 +51,24 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
         menu.delegate = self
-        if portable {
-            menu.addItem(withTitle: "Local build • No login job", action: nil, keyEquivalent: "")
-        }
-        menu.addItem(detail)
-        menu.addItem(withTitle: "Automatic quit can interrupt Skydive work", action: nil, keyEquivalent: "")
+        menu.addItem(header.item)
+        menu.addItem(.separator())
         for (entry,title,action) in [(hold,"Keep Open",#selector(toggleHold)),
+                                     (restart,"Restart Countdown",#selector(restartTimer)),
                                      (interval,"Set Silence Interval…",#selector(editInterval)),
+                                     (checkItem,"Check Microphone (10s)",#selector(checkMicrophone)),
                                      (enable,"Enable Microphone…",#selector(authorize))] {
             entry.title = title
             entry.target = self
             entry.action = action
             menu.addItem(entry)
+        }
+        checkResult.isHidden = true
+        menu.addItem(checkResult)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Auto-quit can interrupt Skydive work", action: nil, keyEquivalent: "")
+        if portable {
+            menu.addItem(withTitle: "Local build • No login job", action: nil, keyEquivalent: "")
         }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Idle Review", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -71,6 +82,54 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) { menuOpen = false }
 
     @objc func authorize() { AVCaptureDevice.requestAccess(for: .audio) { _ in } }
+
+    @objc private func restartTimer() {
+        cutoff = nil
+        policy = IdlePolicy(threshold: policy.threshold)
+        show("IR …", "Countdown restarted")
+    }
+
+    private func endCheck(_ result: String) {
+        reset()
+        checkItem.title = "Check Microphone (10s)"
+        checkResult.title = result
+        checkResult.isHidden = false
+    }
+
+    @objc private func checkMicrophone() {
+        if speechCheck != nil {
+            endCheck("Microphone check stopped")
+            update()
+            return
+        }
+        guard settings()?.keepOpen == true, !editing, !settingsError,
+              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        reset()
+        let input = Microphone()
+        do {
+            try input.start()
+            microphone = input
+            speechCheck = SpeechCheck(now: now)
+            checkItem.title = "Stop Microphone Check"
+            checkResult.isHidden = true
+            show("IR Mic", "Speak a sentence • quit disabled", remaining: 10)
+        } catch {
+            endCheck("Could not start microphone")
+        }
+    }
+
+    // While checking, every tick returns before the automatic quit path.
+    private func checkInput() {
+        guard let result = speechCheck?.update(at: now, activity: microphone?.read() ?? .unavailable)
+        else { return }
+        switch result {
+        case .listening(let seconds):
+            show("IR Mic", "Speak a sentence • quit disabled", remaining: seconds)
+        case .detected: endCheck("Mic check passed • speech detected")
+        case .quiet: endCheck("Mic check • no speech detected")
+        case .unavailable: endCheck("Mic check • input unavailable")
+        }
+    }
 
     func store(_ value: Settings) {
         do {
@@ -115,6 +174,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func reset() {
+        speechCheck = nil
+        checkItem.title = "Check Microphone (10s)"
         cutoff = nil
         microphone?.stop()
         microphone = nil
@@ -122,11 +183,15 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         retry = .distantPast
     }
 
-    func show(_ label: String, _ state: String) {
-        item.button?.title = label
+    func show(_ label: String, _ state: String, remaining: Int? = nil) {
+        item.button?.attributedTitle = NSAttributedString(string: label, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        ])
         item.button?.toolTip = state
-        detail.title = state
         let cfg = settings()
+        let checking = speechCheck != nil
+        header.display(state, remaining: remaining, seconds: checking ? 10 : cfg?.seconds ?? 60,
+                       held: cfg?.keepOpen ?? true, checking: checking)
         let line = "monitor=\(getpid()) skydive=\(current?.pid ?? 0) seconds=\(cfg?.seconds ?? 0) keepOpen=\(cfg?.keepOpen ?? true) work=unknown state=\(state) last=\(lastEvent)"
         if line != lastStatus {
             try? (line + "\n").write(to: directory.appendingPathComponent("status"), atomically: true, encoding: .utf8)
@@ -138,6 +203,8 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let apps = instances()
         let auth = AVCaptureDevice.authorizationStatus(for: .audio)
         enable.isHidden = auth != .notDetermined
+        checkItem.isHidden = settings()?.keepOpen != true || auth != .authorized || settingsError
+        restart.isHidden = microphone == nil || speechCheck != nil || settingsError
         if let old = pending, old.isTerminated {
             if sent {
                 lastEvent += " observedExit-\(old.processIdentifier)-\(Int(Date().timeIntervalSince1970))"
@@ -149,6 +216,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !settingsError else { reset(); show("IR ?", "Save failed • held until settings are saved"); return }
         hold.state = cfg.keepOpen ? .on : .off
         interval.title = "Set Silence Interval… (\(cfg.seconds)s)"
+        if speechCheck != nil {
+            if cfg.keepOpen && auth == .authorized { checkInput() }
+            else { endCheck("Microphone check stopped") }
+            return
+        }
         guard apps.count == 1, let receiver = apps.first, let id = snapshot(receiver).instance,
               receiver.bundleURL?.standardizedFileURL.path == expectedBundle,
               receiver.executableURL?.path == expectedBundle + "/Contents/MacOS/Skydive" else {
@@ -160,9 +232,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if current != id || policy.threshold != Double(cfg.seconds) {
             reset()
             current = id
+            verified = Identity.matches(receiver, id)
             policy = IdlePolicy(threshold: Double(cfg.seconds))
         }
-        guard !editing, !cfg.keepOpen else { reset(); show("IR Held", "Keep Open"); return }
+        guard verified else { reset(); show("IR ?", "Unverified Skydive signature • held"); return }
+        guard !editing, !cfg.keepOpen else { reset(); show("IR Held", "Microphone off • automatic quit paused"); return }
         guard pending == nil else {
             reset()
             show("IR –", sent ? "Awaiting normal exit • no retries" : "Quit refused • no retries")
@@ -187,7 +261,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         let audio = microphone?.read() ?? .unavailable
-        let status = policy.tick(id, at: AVAudioTime.seconds(forHostTime: mach_continuous_time()), audio: audio)
+        let status = policy.tick(id, at: now, audio: audio)
         if status != .review { cutoff = nil }
         switch status {
         case .unavailable, .waiting:
@@ -197,7 +271,10 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             show("IR ?", "Audio uncertain • timer reset")
         case .monitoring(let elapsed):
-            show("IR \(elapsed)/\(cfg.seconds)", audio == .speech ? "Speech detected" : "Monitoring • local microphone active")
+            let left = max(0, cfg.seconds - elapsed)
+            let message = audio == .speech ? "Speech detected • timer reset"
+                : left <= 5 ? "Choose Keep Open to prevent quit" : "Listening locally • seconds left"
+            show("IR \(left)s", message, remaining: left)
         case .review:
             guard !menuOpen else { cutoff = nil; show("IR Held", "Deadline reached • menu open"); return }
             if cutoff == nil { cutoff = AVAudioTime.seconds(forHostTime: mach_absolute_time()) }
@@ -212,8 +289,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
                           && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
                           ? status : .unavailable, processes: instances().map(snapshot), settings: cfg, work: .unknown)
             }, requestQuit: { candidate in
-                guard !receiver.isTerminated, snapshot(receiver) == candidate,
-                      receiver.executableURL?.path == expectedBundle + "/Contents/MacOS/Skydive",
+                guard snapshot(receiver) == candidate, Identity.matches(receiver, id),
                       settings() == cfg, !self.menuOpen, !self.editing,
                       mic.confirmsSilence(through: deadline) else { return false }
                 self.pending = receiver
@@ -238,9 +314,13 @@ if CommandLine.arguments.contains("--probe") {
     print("Audio path: standard tap (macOS 26 SDK compatibility)")
     #endif
     let apps = instances()
-    let matches = apps.count == 1 && snapshot(apps[0]).instance != nil &&
-        apps[0].bundleURL?.standardizedFileURL.path == expectedBundle &&
-        apps[0].executableURL?.path == expectedBundle + "/Contents/MacOS/Skydive"
+    let url = URL(fileURLWithPath: expectedBundle)
+    if FileManager.default.fileExists(atPath: url.path) {
+        print("Installed Skydive signature:", Identity.signedBundle(url) ? "verified" : "unverified")
+    } else {
+        print("Skydive not found at the supported location.")
+    }
+    let matches = apps.count == 1 && snapshot(apps[0]).instance.map { Identity.matches(apps[0], $0) } == true
     print("Skydive instances:", apps.count, "supported target:", matches)
 } else if portable || Bundle.main.bundleURL.path == FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications/IdleReview.app").path {

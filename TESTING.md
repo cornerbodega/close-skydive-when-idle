@@ -37,7 +37,9 @@ while true; do date; cat build/Trial/status; sleep 2; done
 | Check | What to do | Expected result |
 | --- | --- | --- |
 | Hold | Stay quiet for 35 seconds with Keep Open checked. | Skydive stays open and Idle Review leaves the mic off. |
-| Speech | Uncheck Keep Open. Speak a full sentence when the counter is near 27 seconds. | The counter resets. No quit at the original deadline. |
+| Microphone | With Keep Open checked, choose **Check Microphone (10s)**, speak, then reopen the menu. | The check reports speech and stops. Skydive stays open. |
+| Restart Countdown | Uncheck Keep Open. Choose **Restart Countdown** partway through the interval. | The clock returns to the full interval. |
+| Speech | Speak a full sentence with about 3 seconds left. | The countdown resets. No quit at the original deadline. |
 | First exit | Stay quiet while typing in another app. | After a full quiet interval plus analysis time, the status shows requestSent and observedExit for the same PID. |
 | Restart | Open Skydive again without relaunching Idle Review. Stay quiet. | A different Skydive PID appears under the same monitor PID, followed by its own request and exit. |
 

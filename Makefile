@@ -16,7 +16,7 @@ $(BIN): Sources/*.swift Info.plist Makefile
 	codesign --verify --strict $(APP)
 
 test: all
-	$(SWIFT) Sources/Idle.swift Sources/Microphone.swift Sources/Quit.swift Tests/main.swift -o build/tests
+	$(SWIFT) Sources/Idle.swift Sources/Microphone.swift Sources/Quit.swift Sources/Check.swift Tests/main.swift -o build/tests
 	build/tests
 
 probe: all
@@ -37,8 +37,23 @@ test-quit:
 	$(SWIFT) -D DUMMY_QUIT_TEST Sources/Idle.swift Sources/Quit.swift Tests/GracefulQuit/main.swift -o build/test-quit
 	build/test-quit
 
-.PHONY: install stage test-install test-speech check check-compat
-check: test test-speech test-quit test-install check-compat
+.PHONY: install stage test-install test-speech check check-compat test-identity test-menu source-zip
+check: test test-speech test-quit test-install check-compat test-identity test-menu
+
+test-menu:
+	mkdir -p build
+	$(SWIFT) Sources/Menu.swift Tests/Menu/main.swift -o build/test-menu
+	build/test-menu
+
+test-identity: all
+	$(SWIFT) Sources/Idle.swift Sources/Quit.swift Sources/Identity.swift Tests/Identity/main.swift -o build/test-identity
+	build/test-identity
+
+source-zip:
+	mkdir -p build
+	git archive --format=zip --prefix=close-skydive-when-idle/ -o build/close-skydive-when-idle.zip HEAD
+	unzip -tq build/close-skydive-when-idle.zip
+	cd build && shasum -a 256 close-skydive-when-idle.zip > SHA256SUMS
 
 check-compat: all
 	$(SWIFT_BASE) -O Sources/*.swift -o build/compatibility-check

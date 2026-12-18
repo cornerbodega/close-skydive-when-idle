@@ -1,0 +1,26 @@
+name: macOS checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Report build environment
+        run: |
+          sw_vers
+          xcrun swiftc --version
+          xcrun --sdk macosx --show-sdk-version
+      - name: Verify build, identity checks, synthetic audio and installer
+        run: make test test-identity test-speech check-compat test-install test-menu
+      - name: Check source archive
+        run: make source-zip

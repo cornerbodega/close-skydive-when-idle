@@ -1,5 +1,16 @@
 import AVFoundation
 
+var checkSpeech = SpeechCheck(now: 0)
+precondition(checkSpeech.update(at: 1, activity: .unavailable) == .listening(9))
+precondition(checkSpeech.update(at: 2, activity: .quiet) == .listening(8))
+precondition(checkSpeech.update(at: 3, activity: .speech) == .detected)
+var checkQuiet = SpeechCheck(now: 0)
+precondition(checkQuiet.update(at: 10, activity: .quiet) == .quiet)
+var checkMissing = SpeechCheck(now: 0)
+precondition(checkMissing.update(at: 10, activity: .unavailable) == .unavailable)
+precondition(checkMissing.update(at: 60, activity: .speech) == .unavailable)
+print("PASS microphone check detects speech, times out and rejects missing input")
+
 let app = Instance(pid: 42, launched: Date(timeIntervalSince1970: 1))
 let replacement = Instance(pid: 42, launched: Date(timeIntervalSince1970: 2))
 var policy = IdlePolicy()

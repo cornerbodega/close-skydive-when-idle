@@ -6,7 +6,7 @@ Idle Review is a macOS menu bar app that asks Skydive to quit after a stretch of
 
 ## Why I built it
 
-I didn't get into AI to click stop buttons.
+We didn't get into AI to click stop buttons.
 
 It’s easy to ask Skydive a question, get an answer, and go back to typing without remembering to quit. I want to spend my usage allowance talking to Skydive and getting work done. I don’t want to spend it because I forgot to close the app.
 
@@ -24,7 +24,7 @@ Once enabled, Idle Review watches for Skydive each time it opens. The default si
 
 1. **Watch for Skydive.** A login job starts Idle Review. The helper checks once a second for a matching Skydive process.
 2. **Listen locally.** With your permission, Apple’s on-device sound classifier checks the microphone for speech and whispers. Idle Review never saves or sends audio.
-3. **Count quiet seconds.** The menu bar shows elapsed time and your chosen interval. Detected speech resets the clock. Typing and mouse movement leave it running, even inside Skydive.
+3. **Count quiet seconds.** The menu bar counts down to quit. Speech resets the clock. Typing and mouse movement leave it running, even inside Skydive. Choose **Restart Countdown** for another full interval.
 4. **Request a normal quit.** At the deadline, the helper checks the target again. If the process changed, the audio became unreliable, or you turned on Keep Open, it holds off. It never force-quits an app.
 
 For example, with a 60-second interval, speaking again after 45 seconds resets the clock. Once you finish speaking, you get another full minute before Idle Review asks Skydive to quit.
@@ -61,10 +61,13 @@ make install
 
 1. Look for **IR** in the menu bar. New installs start with **Keep Open** checked and the interval set to **60 seconds**.
 2. Choose **Enable Microphone…** and respond to the macOS prompt. If previously denied, check System Settings → Privacy & Security → Microphone.
-3. Choose **Set Silence Interval…** to enter any positive whole number of seconds.
-4. When it is safe for Skydive to quit, uncheck **Keep Open**. The menu bar shows elapsed seconds and the limit. Check it again to stop detection and prevent automatic quit. Both settings survive restarts.
+3. With Keep Open checked, choose **Check Microphone (10s)** and say a sentence. This optional check uses the microphone even if Skydive is closed. It stops when speech is detected or the check times out. Reopen the menu for the result.
+4. Choose **Set Silence Interval…** to enter any positive whole number of seconds.
+5. When it is safe for Skydive to quit, uncheck **Keep Open**. Check it again to pause automatic detection and quit. Installed settings survive restarts.
 
 ## What happens at the deadline
+
+The helper checks the running app's Developer ID signature against the OpenAI team and the Skydive identifier on discovery and again before dispatch. If the signature changes or verification fails, automatic quit is blocked. Use `make probe` to inspect compatibility without enabling the microphone.
 
 The watcher polls running apps once a second. It requires exactly one fully launched `com.openai.sky.dive` at `~/.codex/skydive/Skydive.app`. It rechecks the process ID, launch time, bundle and executable paths, microphone permission and settings before asking that instance to [quit normally](https://developer.apple.com/documentation/appkit/nsrunningapplication/terminate%28%29). A different install path or ambiguous identity prevents dispatch.
 
@@ -103,6 +106,8 @@ Move the app, its LaunchAgent plist and `~/Library/Application Support/IdleRevie
 Run `make check` to build with Swift 6 strict concurrency and warnings as errors, run the tests below and check installer rollback. It launches only a disposable fixture as a GUI app. No live microphone is used.
 
 - `make test` checks synthetic audio, simulated time, activity resets, adjustable intervals, Keep Open and target identity.
+- `make test-identity` verifies rejection of an unrelated process, an invalid PID and an ad hoc signed app.
+- `make test-menu` renders the four menu states to `build/menu.png` without accessing the microphone.
 - `make test-speech` uses macOS speech synthesis to create a short fixture under `build/`, runs the real classifier and deletes the fixture.
 - `make check-compat` checks the app's macOS 26 deployment target and builds the fallback without macOS 27 tap references.
 - `make test-install` deliberately fails a staged install, checks cleanup and verifies safe settings on a second staged install.
