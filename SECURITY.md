@@ -13,13 +13,16 @@ Idle Review is an unsandboxed local macOS app. Review the source before running 
 | Store local state | Settings include an integer interval and the saved monitoring preference (`keepOpen=true` means stopped). Fresh installations enable monitoring. The latest status can reveal speech activity, PIDs and request or exit times. It is a single overwritten file. No speech content is stored. |
 | Start at login | [install.sh](install.sh) installs a per-user LaunchAgent. No sudo, daemon, login credentials, remote downloads or changes to macOS security settings. |
 
-The app requests microphone permission through the IR menu. No Accessibility, Screen Recording, Input Monitoring or Full Disk Access is needed. Stop Monitoring releases the microphone and clears the timer. The optional **Check Microphone** action briefly opens the mic while monitoring is stopped, including without Skydive running. It has no quit target. Stop it from the menu or quit Idle Review.
+With monitoring enabled, the installed app requests permission automatically while macOS reports an undecided state. It can retry once per launch after 15 seconds. Denied and restricted states block requests. During installation or update, a temporary setup-id links the installer to a fresh report. The helper briefly checks for usable local audio even without Skydive running. The check has no quit target. Normal monitoring can begin immediately afterward. The local preview uses the IR menu for permission.
+
+No Accessibility, Screen Recording, Input Monitoring or Full Disk Access is needed. Stop Monitoring releases the microphone and clears the timer. The optional **Check Microphone** action briefly opens the mic while monitoring is stopped, including without Skydive running. It has no quit target. Stop it from the menu or quit Idle Review.
 
 ## Files and lifecycle
 
 - A source build writes to `build/`. The optional speech test generates an artificial voice file with the macOS say utility and deletes it on exit. The live app never writes audio.
 - `make try` launches the built app locally. Its state is in `build/Trial/`. No agent is registered. The same automatic quit logic is used.
 - `make install` creates `~/Applications/IdleReview.app`, `~/Library/Application Support/IdleReview/` and `~/Library/LaunchAgents/local.skydive.idlereview.plist`. The app support folder holds settings.json and status. The job calls /usr/bin/open at login. The installer refuses existing destinations and attempts to remove newly created items if setup fails before registration. If launch verification fails after registration, it reports failure and leaves the installation in place. `make stop` targets only the installed helper by its bundle ID and paths.
+- `make update` requires the existing login job, settings and expected app paths. It requests a normal quit of Idle Review, retains the old bundle under `~/Applications/.IdleReview-update.*/previous.bundle`, and opens the replacement. It leaves saved settings and the login job in place. A readiness failure after replacement leaves the new app installed.
 - [Removal instructions](README.md#installation-and-removal) cover the app, login job and state. Revoke microphone access separately in System Settings if desired.
 
 ## Review without live access

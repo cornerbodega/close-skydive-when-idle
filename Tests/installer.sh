@@ -47,9 +47,9 @@ chmod +x bin/ps
 status="${settings[0]%/*}/status"
 echo 'monitor=999 state=Waiting for Skydive' > "$status"
 if /bin/bash control.sh status > result 2>&1; then exit 1; fi
-echo 'monitor=123 keepOpen=false state=Microphone permission needed last=started' > "$status"
-/bin/bash control.sh wait > result
-grep -Fq 'Enable Microphone' result
+echo 'monitor=123 setup=current readiness=denied keepOpen=false state=Microphone access blocked last=started' > "$status"
+if /bin/bash control.sh wait current > result 2>&1; then exit 1; fi
+grep -Fq 'Access denied' result
 echo 'monitor=123 keepOpen=true state=Microphone off last=started' > "$status"
 /bin/bash control.sh status > result
 grep -Fq 'Start Monitoring' result
@@ -59,9 +59,15 @@ echo "PASS stale process rejected and live permission and stopped states explain
 cat > bin/launchctl <<'SH'
 #!/bin/bash
 set -eu
+if [[ $1 == print ]]; then
+    [[ -f "$HOME/.registered" && $2 == "gui/$UID/local.skydive.idlereview" ]]
+    exit
+fi
 [[ $1 == bootstrap && $2 == "gui/$UID" && $3 == "$HOME/Library/LaunchAgents/local.skydive.idlereview.plist" ]] || exit 1
+touch "$HOME/.registered"
 if [[ $FAKE_LAUNCH == ready ]]; then
-    echo 'monitor=123 skydive=0 seconds=60 keepOpen=false work=unknown state=Waiting for Skydive last=started' > "$HOME/Library/Application Support/IdleReview/status"
+    state="$HOME/Library/Application Support/IdleReview"
+    echo "monitor=123 setup=$(cat "$state/setup-id") readiness=standby skydive=0 seconds=60 keepOpen=false work=unknown state=Waiting for Skydive last=started" > "$state/status"
 fi
 SH
 cat > bin/sleep <<'SH'
@@ -74,10 +80,12 @@ cat > bin/open <<'SH'
 echo 'monitor=123 state=Waiting for Skydive' > "$HOME/Library/Application Support/IdleReview/status"
 SH
 chmod +x bin/launchctl bin/sleep bin/open
+export IDLE_PROGRESS_DIR="$root/progress"
+mkdir "$IDLE_PROGRESS_DIR"
 printf 'all:\n\t@true\n' > Makefile
 [[ $(command -v launchctl) == "$root/bin/launchctl" && $(command -v open) == "$root/bin/open" ]]
 HOME="$root/Ready" FAKE_LAUNCH=ready /bin/bash install.sh > result
-grep -Fq 'Installation verified' result
+grep -Fq 'Setup complete' result
 export HOME="$root/Timeout"
 if FAKE_LAUNCH=timeout /bin/bash install.sh > result 2>&1; then exit 1; fi
 grep -Fq 'launch is unconfirmed' result

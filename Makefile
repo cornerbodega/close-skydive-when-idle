@@ -75,9 +75,12 @@ test-speech:
 		say -r 145 -o "$$file" "Please keep the current application open while I am still speaking to you."; \
 		build/test-speech "$$file"
 
-.PHONY: start stop status
+.PHONY: start stop status update
 install:
 	@/bin/bash progress.sh --run /bin/bash install.sh
+
+update:
+	@/bin/bash progress.sh --run /bin/bash install.sh --update
 
 start:
 	@/bin/bash control.sh start

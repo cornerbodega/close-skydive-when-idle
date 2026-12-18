@@ -49,7 +49,18 @@ From the repository root, run the [installer](install.sh) as your normal login u
 make install
 ```
 
-The installer prints the current step and elapsed time every second during long steps. It checks for a status report from the running installed app before reporting success. If you see **Microphone permission needed**, choose **IR → Enable Microphone…**. If previously denied, check System Settings → Privacy & Security → Microphone. Audio stays on this Mac.
+For an existing installation with its login job still registered, run `make update` instead. This builds and stages the app, asks only Idle Review to quit, backs up its bundle, and opens the replacement with your saved settings. Finish any Skydive work first. Monitoring can resume automatically.
+
+Setup prints the current step and total elapsed time every second during waits. Keep the Mac unlocked. When monitoring is enabled, Idle Review requests microphone access automatically if macOS has no decision yet. Choose **Allow** to proceed. The helper retries once after 15 seconds if access is still undecided. It cannot tell whether the prompt is visible or force macOS to show another one.
+
+With permission, setup briefly uses the microphone even if Skydive is closed. It waits for a fresh result from the on-device classifier. Audio stays in memory on this Mac. You do not need to speak. **Setup complete** requires a matching report from the installed process for this run, a registered login job and either standby after that check or a working countdown for a verified Skydive instance. Standby means the helper is waiting with the microphone off. It does not prove that a future Skydive build will be recognized or quit.
+
+### If setup stops short
+
+- **Access denied** — To change your decision, open System Settings → Privacy & Security → Microphone and enable Idle Review. A managed restriction may require your administrator. Setup never resets permissions.
+- **Monitoring stopped** — The replacement app keeps the saved stop setting. Setup skips microphone access and returns a nonzero status. Choose **IR → Start Monitoring** only when you want to resume.
+- **No usable classification** — Check the default input device and its input level. Setup allows about 10 seconds for usable input.
+- **No prompt or readiness timeout** — Check `make status` and System Settings → Privacy & Security → Microphone. Setup waits roughly 20 seconds for launch and up to two minutes overall for readiness after starting the app. It leaves the installed files and login job in place. A later permission grant can still enable monitoring. Run `make update` to repeat setup with your saved preferences.
 
 ## Control Idle Review
 
@@ -92,13 +103,13 @@ Look for `requestSent` and `observedExit` with the same PID. Each includes a Uni
 
 The installer builds and ad hoc signs `~/Applications/IdleReview.app`. A per-user LaunchAgent at `~/Library/LaunchAgents/local.skydive.idlereview.plist` opens it now and at GUI login. The watcher never launches Skydive. If you quit the watcher, reopen the installed app or log in again. Rebuilding may require renewed microphone consent.
 
-For removal or an upgrade, choose **Quit Idle Review** in its menu, then unload its job.
+For upgrades, use `make update`. The previous bundle is retained at the path printed during the update. For removal, choose **Quit Idle Review** in its menu, then unload its job.
 
 ```sh
 launchctl bootout "gui/$(id -u)/local.skydive.idlereview"
 ```
 
-Move the app, its LaunchAgent plist and `~/Library/Application Support/IdleReview` to Trash or a backup location. The installer refuses to overwrite any of them. For an upgrade, run `make install` again and reselect your preferences.
+Move the app, its LaunchAgent plist and `~/Library/Application Support/IdleReview` to Trash or a backup location. Remove any saved update backups you no longer need. Fresh installation refuses to overwrite existing destinations.
 
 ## Verification
 

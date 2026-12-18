@@ -2,22 +2,95 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
+if [[ -z ${IDLE_PROGRESS_DIR:-} && ${1:-} != --stage ]]; then
+    exec /bin/bash progress.sh --run /bin/bash install.sh "$@"
+fi
+token=""
 label=local.skydive.idlereview
 phase() { /bin/bash progress.sh "$1"; }
+begin_setup() {
+    token=$(uuidgen | tr '[:lower:]' '[:upper:]')
+    (set -C; printf '%s' "$token" > "$state/setup-id") || {
+        echo 'Cannot create setup-id. Check for another installation in progress.' >&2
+        return 1
+    }
+}
+clear_setup() {
+    if [[ -n ${token:-} && -f "$state/setup-id" && $(cat "$state/setup-id") == "$token" ]]; then
+        rm -f "$state/setup-id"
+    fi
+}
+finish_setup() {
+    phase 'Waiting for the installed helper and its microphone permission report'
+    /bin/bash control.sh wait "$token" || {
+        echo 'Files and login job retained. Monitoring readiness unconfirmed. Run make status.' >&2
+        return 1
+    }
+    phase 'Confirming the login job is registered'
+    launchctl print "gui/$UID/$label" >/dev/null || {
+        echo 'Could not confirm login registration. Check Login Items in System Settings.' >&2
+        return 1
+    }
+    echo 'Setup complete. Use the IR menu to stop or start monitoring and change the interval.'
+}
+update_app() {
+    phase 'Checking the existing helper, saved settings and login job'
+    [[ -d "$app" && ! -L "$app" && -d "$state" && ! -L "$state" &&
+       -f "$state/settings.json" && ! -L "$state/settings.json" &&
+       -f "$agent" && ! -L "$agent" &&
+       $(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist") == "$label" &&
+       $(plutil -extract Label raw "$agent") == "$label" &&
+       $(plutil -extract ProgramArguments.3 raw "$agent") == "$app" ]] || {
+        echo 'Expected Idle Review installation not found. Leaving files unchanged.' >&2
+        exit 1
+    }
+    launchctl print "gui/$UID/$label" >/dev/null || {
+        echo 'Existing login job is not registered. Check Login Items before updating.' >&2
+        exit 1
+    }
+    phase 'Building the replacement helper with the local SDK'
+    make -s all
+    phase 'Staging and verifying the replacement before stopping Idle Review'
+    backup=$(mktemp -d "$home/Applications/.IdleReview-update.XXXXXXXX")
+    ditto build/IdleReview.app "$backup/new.app"
+    codesign --verify --strict "$backup/new.app"
+    begin_setup
+    trap clear_setup EXIT
+    phase 'Requesting a normal quit of the installed Idle Review helper only'
+    build/IdleReview.app/Contents/MacOS/IdleReview --stop-helper
+    phase 'Replacing Idle Review and retaining the previous bundle'
+    mv "$app" "$backup/previous.bundle"
+    if ! mv "$backup/new.app" "$app"; then
+        mv "$backup/previous.bundle" "$app"
+        echo 'Restored the previous app. Use make start to reopen it.' >&2
+        exit 1
+    fi
+    echo "Previous app saved at $backup/previous.bundle"
+    phase 'Starting the updated helper with your existing settings'
+    open "$app"
+    finish_setup
+}
 phase 'Checking for an existing installation and login job'
 case "${1:-}" in
   --stage) home=$(mktemp -d "$PWD/build/Stage Home.XXXXXXXX") ;;
-  "") home="$HOME"
+  ""|--update) home="$HOME"
       if [[ $EUID == 0 ]]; then echo "Run as your login user without sudo." >&2; exit 1; fi
-      if launchctl print "gui/$UID/$label" >/dev/null 2>&1; then
-          echo "Idle Review is already registered. See README for upgrading." >&2
+      if [[ ${1:-} != --update ]] && launchctl print "gui/$UID/$label" >/dev/null 2>&1; then
+          echo "Idle Review is already registered. Use make update to preserve your settings." >&2
           exit 1
       fi ;;
-  *) echo "Usage: bash install.sh [--stage]" >&2; exit 2 ;;
+  *) echo "Usage: bash install.sh [--stage|--update]" >&2; exit 2 ;;
 esac
 app="$home/Applications/IdleReview.app"
 state="$home/Library/Application Support/IdleReview"
 agent="$home/Library/LaunchAgents/$label.plist"
+if [[ ${1:-} != --stage ]]; then
+    echo 'When monitoring is enabled, macOS may ask for microphone access. Setup briefly checks local audio even without Skydive. No audio is saved or sent.'
+fi
+if [[ ${1:-} == --update ]]; then
+    update_app
+    exit 0
+fi
 for path in "$app" "$agent" "$state"; do
     if [[ -e "$path" || -L "$path" ]]; then
         echo "Refusing to overwrite $path" >&2
@@ -39,6 +112,7 @@ rollback() {
     local code=$?
     trap - EXIT
     if [[ $code != 0 ]]; then
+        clear_setup
         echo "Setup failed. Removing only the items created by this run." >&2
         if $createdAgent; then rm -f "$agent"; fi
         if $createdApp; then rm -rf "$app"; fi
@@ -76,11 +150,8 @@ if [[ ${1:-} == --stage ]]; then
     exit 0
 fi
 phase 'Registering Idle Review to run now and at login'
+begin_setup
 launchctl bootstrap "gui/$UID" "$agent"
 trap - EXIT INT TERM
-phase 'Waiting for the installed helper to report its state and verifying its process'
-/bin/bash control.sh wait || {
-    echo 'Login job registered, but launch is unconfirmed. Files left in place. Run make status.' >&2
-    exit 1
-}
-echo 'Installation verified. Use the IR menu to stop or start monitoring and change the 60s interval.'
+trap clear_setup EXIT
+finish_setup
