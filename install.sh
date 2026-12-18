@@ -3,6 +3,8 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
 label=local.skydive.idlereview
+phase() { /bin/bash progress.sh "$1"; }
+phase 'Checking for an existing installation and login job'
 case "${1:-}" in
   --stage) home=$(mktemp -d "$PWD/build/Stage Home.XXXXXXXX") ;;
   "") home="$HOME"
@@ -22,6 +24,12 @@ for path in "$app" "$agent" "$state"; do
         exit 1
     fi
 done
+if [[ ${1:-} != --stage ]]; then
+    echo 'Monitoring starts enabled. With microphone access, 60 seconds of silence can interrupt Skydive work.'
+    phase 'Checking the local build and macOS SDK'
+    make -s all
+fi
+phase 'Verifying the app signature and preparing user folders'
 codesign --verify --strict build/IdleReview.app
 mkdir -p "$home/Applications" "$home/Library/LaunchAgents" "$home/Library/Application Support"
 createdState=false
@@ -46,11 +54,13 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -m 700 "$state"
 createdState=true
-printf '%s\n' '{"seconds":60,"keepOpen":true}' > "$state/settings.json"
+printf '%s\n' '{"seconds":60,"keepOpen":false}' > "$state/settings.json"
+phase "Copying and verifying $app"
 mkdir "$app"
 createdApp=true
 ditto build/IdleReview.app "$app"
 codesign --verify --strict "$app"
+phase "Writing and validating $agent"
 (set -C; : > "$agent")
 createdAgent=true
 plutil -create xml1 "$agent"
@@ -65,6 +75,12 @@ if [[ ${1:-} == --stage ]]; then
     echo "Staged only. No app launched or service registered."
     exit 0
 fi
+phase 'Registering Idle Review to run now and at login'
 launchctl bootstrap "gui/$UID" "$agent"
 trap - EXIT INT TERM
-echo "Idle Review installed with Keep Open on. See the IR menu to enable automatic quit."
+phase 'Waiting for the installed helper to report its state and verifying its process'
+/bin/bash control.sh wait || {
+    echo 'Login job registered, but launch is unconfirmed. Files left in place. Run make status.' >&2
+    exit 1
+}
+echo 'Installation verified. Use the IR menu to stop or start monitoring and change the 60s interval.'

@@ -35,7 +35,7 @@ struct MenuSummary: View {
             .frame(width: 52, height: 52)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(checking ? "Microphone check" : held ? "Keep Open" : "Skydive auto-quit")
+                Text(checking ? "Microphone check" : held ? "Monitoring stopped" : "Skydive auto-quit")
                     .font(.headline)
                 Text(message).font(.callout).foregroundStyle(.secondary)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)

@@ -53,7 +53,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         menu.addItem(header.item)
         menu.addItem(.separator())
-        for (entry,title,action) in [(hold,"Keep Open",#selector(toggleHold)),
+        for (entry,title,action) in [(hold,"Start Monitoring",#selector(toggleHold)),
                                      (restart,"Restart Countdown",#selector(restartTimer)),
                                      (interval,"Set Silence Interval…",#selector(editInterval)),
                                      (checkItem,"Check Microphone (10s)",#selector(checkMicrophone)),
@@ -156,7 +156,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         reset()
         let alert = NSAlert()
         alert.messageText = "Silence interval in seconds"
-        alert.informativeText = "Enter a positive whole number. Skydive can quit during work unless Keep Open is checked."
+        alert.informativeText = "Enter a positive whole number. Stop monitoring to protect ongoing Skydive work."
         let field = NSTextField(string: String(settings()?.seconds ?? 60))
         field.frame.size = NSSize(width: 220, height: 24)
         alert.accessoryView = field
@@ -200,7 +200,6 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func update() {
-        let apps = instances()
         let auth = AVCaptureDevice.authorizationStatus(for: .audio)
         enable.isHidden = auth != .notDetermined
         checkItem.isHidden = settings()?.keepOpen != true || auth != .authorized || settingsError
@@ -214,13 +213,26 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard let cfg = settings() else { reset(); show("IR ?", "Settings unavailable • held"); return }
         guard !settingsError else { reset(); show("IR ?", "Save failed • held until settings are saved"); return }
-        hold.state = cfg.keepOpen ? .on : .off
+        hold.title = cfg.keepOpen ? "Start Monitoring" : "Stop Monitoring"
         interval.title = "Set Silence Interval… (\(cfg.seconds)s)"
         if speechCheck != nil {
             if cfg.keepOpen && auth == .authorized { checkInput() }
             else { endCheck("Microphone check stopped") }
             return
         }
+        guard !editing, !cfg.keepOpen else {
+            reset()
+            current = nil
+            show("IR Off", "Microphone off • automatic quit stopped")
+            return
+        }
+        guard auth == .authorized else {
+            reset()
+            current = nil
+            show("IR ?", auth == .notDetermined ? "Microphone permission needed" : "Microphone access blocked")
+            return
+        }
+        let apps = instances()
         guard apps.count == 1, let receiver = apps.first, let id = snapshot(receiver).instance,
               receiver.bundleURL?.standardizedFileURL.path == expectedBundle,
               receiver.executableURL?.path == expectedBundle + "/Contents/MacOS/Skydive" else {
@@ -236,15 +248,9 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
             policy = IdlePolicy(threshold: Double(cfg.seconds))
         }
         guard verified else { reset(); show("IR ?", "Unverified Skydive signature • held"); return }
-        guard !editing, !cfg.keepOpen else { reset(); show("IR Held", "Microphone off • automatic quit paused"); return }
         guard pending == nil else {
             reset()
             show("IR –", sent ? "Awaiting normal exit • no retries" : "Quit refused • no retries")
-            return
-        }
-        guard auth == .authorized else {
-            reset()
-            show("IR ?", auth == .notDetermined ? "Microphone permission needed" : "Microphone access blocked")
             return
         }
         if microphone == nil {
@@ -273,7 +279,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .monitoring(let elapsed):
             let left = max(0, cfg.seconds - elapsed)
             let message = audio == .speech ? "Speech detected • timer reset"
-                : left <= 5 ? "Choose Keep Open to prevent quit" : "Listening locally • seconds left"
+                : left <= 5 ? "Stop Monitoring to prevent quit" : "Listening locally • seconds left"
             show("IR \(left)s", message, remaining: left)
         case .review:
             guard !menuOpen else { cutoff = nil; show("IR Held", "Deadline reached • menu open"); return }
@@ -303,7 +309,28 @@ final class Monitor: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
-if CommandLine.arguments.contains("--probe") {
+if CommandLine.arguments.contains("--stop-helper") {
+    let installed = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Applications/IdleReview.app")
+    let helpers = NSRunningApplication.runningApplications(withBundleIdentifier: "local.skydive.idlereview")
+        .filter { $0.bundleURL?.standardizedFileURL.path == installed.path && !$0.isTerminated }
+    if helpers.isEmpty {
+        print("Installed Idle Review is already stopped.")
+        exit(0)
+    }
+    guard helpers.count == 1, let helper = helpers.first, helper.isFinishedLaunching,
+          helper.executableURL?.path == installed.appendingPathComponent("Contents/MacOS/IdleReview").path,
+          helper.processIdentifier != getpid(), helper.terminate() else {
+        print("Could not request a normal quit from the installed helper.")
+        exit(1)
+    }
+    let limit = Date().addingTimeInterval(5)
+    while !helper.isTerminated && Date() < limit {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+    }
+    guard helper.isTerminated else { print("Helper exit unconfirmed."); exit(1) }
+    print("Idle Review stopped until you run make start or log in again.")
+} else if CommandLine.arguments.contains("--probe") {
     #if HAS_READ_ONLY_TAP
     if #available(macOS 27, *) {
         print("Audio path: read-only tap (macOS 27+)")
@@ -344,7 +371,7 @@ if CommandLine.arguments.contains("--probe") {
     let app = NSApplication.shared
     let monitor = Monitor()
     app.delegate = monitor
-    app.run()
+    withExtendedLifetime(monitor) { app.run() }
 } else {
     print("Automatic quit requires the installed Idle Review bundle.")
 }

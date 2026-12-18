@@ -18,14 +18,14 @@ That’s why the timer follows speech. I can spend the next hour typing or movin
 
 Once enabled, Idle Review watches for Skydive each time it opens. The default silence interval is **60 seconds**. You can change it in the **IR** menu. When the timer runs out, Idle Review asks only Skydive to quit, checks whether it exited, and waits for the next launch. ChatGPT and separate agents receive no quit request.
 
-**Use Keep Open when Skydive still has work to do.** Silence can also mean you’re waiting for Skydive to finish. Idle Review can’t tell the difference. With Keep Open off, it can interrupt a running task or a pending approval. Keep Open starts checked and pauses both microphone monitoring and automatic quit.
+**Choose IR → Stop Monitoring when Skydive still has work to do.** Silence can also mean you’re waiting for Skydive to finish. Idle Review can’t tell the difference. With monitoring on, it can interrupt a running task or a pending approval.
 
 ## How it works
 
 1. **Watch for Skydive.** A login job starts Idle Review. The helper checks once a second for a matching Skydive process.
 2. **Listen locally.** With your permission, Apple’s on-device sound classifier checks the microphone for speech and whispers. Idle Review never saves or sends audio.
 3. **Count quiet seconds.** The menu bar counts down to quit. Speech resets the clock. Typing and mouse movement leave it running, even inside Skydive. Choose **Restart Countdown** for another full interval.
-4. **Request a normal quit.** At the deadline, the helper checks the target again. If the process changed, the audio became unreliable, or you turned on Keep Open, it holds off. It never force-quits an app.
+4. **Request a normal quit.** At the deadline, the helper checks the target again. If the process changed, the audio became unreliable, or you stopped monitoring, it holds off. It never force-quits an app.
 
 For example, with a 60-second interval, speaking again after 45 seconds resets the clock. Once you finish speaking, you get another full minute before Idle Review asks Skydive to quit.
 
@@ -41,29 +41,28 @@ The build targets **macOS 26 or later**. Use the Xcode Command Line Tools with a
 
 On macOS 26 the helper uses the standard AVAudioEngine tap. Builds made with a macOS 27 or newer SDK use the read-only tap when running on macOS 27 or later. Both paths use the same local speech classifier and quit checks. Both buffer paths passed synthetic tests on Apple silicon with macOS 27.2.1. A live macOS 26 check is pending.
 
-Run these commands from the repository root as your normal login user.
+Fresh installs start monitoring with a **60-second** interval. If microphone access was already granted, a quiet Skydive session can close automatically. Finish any work first and quit any running copy of Idle Review. To preview with monitoring stopped, follow [the local walkthrough](TESTING.md).
 
-```sh
-make test
-make probe
-make stage
-```
-
-The probe checks the running instance, bundle ID, launch information and paths. Open Skydive first if you want to check discovery. Staging writes a preview under `build/`. These commands do not register a login job, start microphone capture or quit Skydive.
-
-To try it before installing, follow [the local test walkthrough](TESTING.md). Quit any running copy of Idle Review before installing.
-
-Review [install.sh](install.sh) before running the installer.
+From the repository root, run the [installer](install.sh) as your normal login user.
 
 ```sh
 make install
 ```
 
-1. Look for **IR** in the menu bar. New installs start with **Keep Open** checked and the interval set to **60 seconds**.
-2. Choose **Enable Microphone…** and respond to the macOS prompt. If previously denied, check System Settings → Privacy & Security → Microphone.
-3. With Keep Open checked, choose **Check Microphone (10s)** and say a sentence. This optional check uses the microphone even if Skydive is closed. It stops when speech is detected or the check times out. Reopen the menu for the result.
-4. Choose **Set Silence Interval…** to enter any positive whole number of seconds.
-5. When it is safe for Skydive to quit, uncheck **Keep Open**. Check it again to pause automatic detection and quit. Installed settings survive restarts.
+The installer prints the current step and elapsed time every second during long steps. It checks for a status report from the running installed app before reporting success. If you see **Microphone permission needed**, choose **IR → Enable Microphone…**. If previously denied, check System Settings → Privacy & Security → Microphone. Audio stays on this Mac.
+
+## Control Idle Review
+
+| Action | Effect |
+| --- | --- |
+| **IR → Stop Monitoring** | Releases the microphone, clears the countdown and stops checking for Skydive. **IR Off** stays available. |
+| **IR → Start Monitoring** | Resumes with a fresh countdown once Skydive and the microphone are ready. The setting survives login. |
+| **IR → Set Silence Interval…** | Saves any positive whole number of seconds. |
+| **IR → Quit Idle Review** or `make stop` | Quits the helper itself until you reopen it or log in again. Leaves Skydive running. |
+| `make start` | Reopens the installed helper with its saved settings. |
+| `make status` | Checks the installed process and shows its latest report, even if the menu bar is crowded. |
+
+**IR –** can mean the helper is waiting for Skydive. **IR ?** indicates a problem or missing permission. Open the menu for details. A countdown means speech detection is running. To test speech separately, stop monitoring and choose **Check Microphone (10s)**. Speak a sentence, then reopen the menu for the result. This optional check can use the mic with Skydive closed and never requests a quit.
 
 ## What happens at the deadline
 
@@ -105,7 +104,7 @@ Move the app, its LaunchAgent plist and `~/Library/Application Support/IdleRevie
 
 Run `make check` to build with Swift 6 strict concurrency and warnings as errors, run the tests below and check installer rollback. It launches only a disposable fixture as a GUI app. No live microphone is used.
 
-- `make test` checks synthetic audio, simulated time, activity resets, adjustable intervals, Keep Open and target identity.
+- `make test` checks synthetic audio, simulated time, activity resets, adjustable intervals, stopped monitoring and target identity.
 - `make test-identity` verifies rejection of an unrelated process, an invalid PID and an ad hoc signed app.
 - `make test-menu` renders the four menu states to `build/menu.png` without accessing the microphone.
 - `make test-speech` uses macOS speech synthesis to create a short fixture under `build/`, runs the real classifier and deletes the fixture.

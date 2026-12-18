@@ -172,7 +172,7 @@ for seconds in [1, 17, 30, 60, 121] {
     }
 }
 precondition(requests == Array(repeating: sky, count: 5))
-print("PASS adjustable deadlines, Keep Open, unknown work, busy veto, identity and separate agents")
+print("PASS adjustable deadlines, stopped monitoring, unknown work, busy veto, identity and separate agents")
 
 for seconds in [-1, 0] {
     precondition(run(check([sky], Settings(seconds: seconds, keepOpen: false))) == .held)

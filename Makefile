@@ -1,17 +1,20 @@
 APP = build/IdleReview.app
 BIN = $(APP)/Contents/MacOS/IdleReview
-SDK_MAJOR := $(shell xcrun --sdk macosx --show-sdk-version | cut -d. -f1)
+SDK_MAJOR = $(shell xcrun --sdk macosx --show-sdk-version | cut -d. -f1)
 SWIFT_BASE = xcrun --sdk macosx swiftc -target $(shell uname -m)-apple-macosx26.0 -swift-version 6 -strict-concurrency=complete -warnings-as-errors
-TAP_FLAG := $(shell if [ "$(SDK_MAJOR)" -ge 27 ]; then echo -DHAS_READ_ONLY_TAP; fi)
+TAP_FLAG = $(shell if [ "$(SDK_MAJOR)" -ge 27 ]; then echo -DHAS_READ_ONLY_TAP; fi)
 SWIFT = $(SWIFT_BASE) $(TAP_FLAG)
 
 .PHONY: all test probe
 all: $(BIN)
 $(BIN): Sources/*.swift Info.plist Makefile
+	@/bin/bash progress.sh 'Preparing the app bundle and validating Info.plist'
 	mkdir -p $(APP)/Contents/MacOS
 	plutil -lint Info.plist
 	cp Info.plist $(APP)/Contents/
+	@/bin/bash progress.sh 'Compiling Idle Review with Swift'
 	$(SWIFT) -O Sources/*.swift -o $(BIN)
+	@/bin/bash progress.sh 'Signing and verifying the local app'
 	codesign --force --sign - $(APP)
 	codesign --verify --strict $(APP)
 
@@ -24,7 +27,7 @@ probe: all
 
 .PHONY: try
 try: all
-	@echo 'Local run only. Keep Open starts on. Unchecking it allows real Skydive quits.'
+	@echo 'Local preview starts stopped. Start Monitoring allows real Skydive quits.'
 	open -n -g "$(APP)" --args --try
 
 .PHONY: test-quit
@@ -72,8 +75,18 @@ test-speech:
 		say -r 145 -o "$$file" "Please keep the current application open while I am still speaking to you."; \
 		build/test-speech "$$file"
 
-install: all
-	/bin/bash install.sh
+.PHONY: start stop status
+install:
+	@/bin/bash progress.sh --run /bin/bash install.sh
+
+start:
+	@/bin/bash control.sh start
+
+stop: all
+	@$(BIN) --stop-helper
+
+status:
+	@/bin/bash control.sh status
 
 stage: all
 	/bin/bash install.sh --stage

@@ -2,7 +2,7 @@ import SwiftUI
 
 // Render representative states without opening a window or accessing the mic.
 let preview = VStack(spacing: 0) {
-    MenuSummary(message: "Microphone off • automatic quit paused", remaining: nil,
+    MenuSummary(message: "Microphone off • automatic quit stopped", remaining: nil,
                 seconds: 60, held: true, checking: false)
     Divider()
     MenuSummary(message: "Speak a sentence • quit disabled", remaining: 8,
@@ -11,7 +11,7 @@ let preview = VStack(spacing: 0) {
     MenuSummary(message: "Listening locally • seconds left", remaining: 21,
                 seconds: 30, held: false, checking: false)
     Divider()
-    MenuSummary(message: "Choose Keep Open to prevent quit", remaining: 4,
+    MenuSummary(message: "Stop Monitoring to prevent quit", remaining: 4,
                 seconds: 30, held: false, checking: false)
 }.frame(width: 310).background(Color(nsColor: .windowBackgroundColor))
 let render = ImageRenderer(content: preview)
