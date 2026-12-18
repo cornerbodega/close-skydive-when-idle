@@ -1,8 +1,35 @@
 # Idle Review
 
-A macOS menu bar helper that quits Skydive after a configurable stretch of silence. Speech detection runs on your Mac. Typing and mouse movement leave the timer running.
+Idle Review is a macOS menu bar app that asks Skydive to quit after a stretch of silence. You choose how long to wait.
 
-**Before you enable it** — Idle Review cannot tell whether Skydive is still working. When **Keep Open** is unchecked, silence can end a task, interrupt an approval or close a session while you're typing. Check **Keep Open** before starting work you want to protect.
+## Why I built it
+
+It’s easy to ask Skydive a question, get an answer, and go back to typing without remembering to quit. I want to spend my usage allowance talking to Skydive and getting work done. I don’t want to spend it because I forgot to close the app.
+
+On Mac, clicking **X** minimizes Skydive. It can keep listening in the background. [OpenAI’s guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) explains that on Pro and Business Premium, that listening time counts against the allowance shared with ChatGPT Work and Codex, even during silence.
+
+That’s why the timer follows speech. I can spend the next hour typing or moving the mouse and still be done with Skydive.
+
+## What it does
+
+Once enabled, Idle Review watches for Skydive each time it opens. The default silence interval is **60 seconds**. You can change it in the **IR** menu. When the timer runs out, Idle Review asks only Skydive to quit, checks whether it exited, and waits for the next launch. ChatGPT and separate agents receive no quit request.
+
+**Use Keep Open when Skydive still has work to do.** Silence can also mean you’re waiting for Skydive to finish. Idle Review can’t tell the difference. With Keep Open off, it can interrupt a running task or a pending approval. Keep Open starts checked and pauses both microphone monitoring and automatic quit.
+
+## How it works
+
+1. **Watch for Skydive.** A login job starts Idle Review. The helper checks once a second for a matching Skydive process.
+2. **Listen locally.** With your permission, Apple’s on-device sound classifier checks the microphone for speech and whispers. Idle Review never saves or sends audio.
+3. **Count quiet seconds.** The menu bar shows elapsed time and your chosen interval. Detected speech resets the clock. Typing and mouse movement leave it running, even inside Skydive.
+4. **Request a normal quit.** At the deadline, the helper checks the target again. If the process changed, the audio became unreliable, or you turned on Keep Open, it holds off. It never force-quits an app.
+
+For example, with a 60-second interval, speaking again after 45 seconds resets the clock. Once you finish speaking, you get another full minute before Idle Review asks Skydive to quit.
+
+## How well does it work?
+
+In two live runs on one Mac with the interval set to 30 seconds, Idle Review requested a normal quit and observed Skydive exit one second later each time. For the second run, we reopened Skydive and stayed silent. The same watcher picked it up automatically, and Skydive exited about 34 seconds after launch.
+
+Those runs verified the quit and restart behavior. We haven’t measured how much usage or battery power it saves. The classifier can miss quiet speech or pick up a voice from a video, so the timing can vary.
 
 ## Quick start
 
@@ -66,7 +93,7 @@ Move the app, its LaunchAgent plist and `~/Library/Application Support/IdleRevie
 
 - `make test` checks synthetic audio, simulated time, activity resets, adjustable intervals, Keep Open and target identity.
 - `make test-quit` starts a disposable windowless app in a logged-in Mac desktop session. It verifies blocked cases, then sends one real normal quit to that child alone and checks its termination callback and exit code. No microphone input is used.
-- The core watcher was observed requesting and confirming two Skydive exits, including a manual restart, at a 30-second setting on one Mac. The portable installer was tested with `make stage`. Other systems, login environments and future Skydive builds may differ.
+- `make stage` checks the installer in a temporary home directory. Login environments and future Skydive builds may differ.
 
 Independent community project. No affiliation with OpenAI.
 
