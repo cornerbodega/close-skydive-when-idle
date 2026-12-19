@@ -16,7 +16,7 @@ export IDLE_PROGRESS_DIR
 trap 'rm -rf "$IDLE_PROGRESS_DIR"' EXIT
 /bin/bash progress.sh 'Starting setup'
 (
-    while sleep 1 && [[ -f "$IDLE_PROGRESS_DIR/phase" ]] && kill -0 "$$" 2>/dev/null; do
+    while sleep 1 && [[ -f "$IDLE_PROGRESS_DIR/phase" && ! -e "$IDLE_PROGRESS_DIR/live" ]] && kill -0 "$$" 2>/dev/null; do
         IFS= read -r phase < "$IDLE_PROGRESS_DIR/phase" || break
         printf '[%ds elapsed] %s…\n' "$SECONDS" "$phase"
     done

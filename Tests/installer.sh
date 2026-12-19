@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 root=$(mktemp -d "$PWD/build/Installer Test.XXXXXXXX")
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/build" "$root/bin"
-cp install.sh progress.sh control.sh "$root/"
+cp install.sh progress.sh control.sh landing.sh "$root/"
 ditto build/IdleReview.app "$root/build/IdleReview.app"
 cd "$root"
 cat > bin/plutil <<'SH'
@@ -35,6 +35,16 @@ code=0
 grep -Fq '[1s elapsed] Testing slow step' ticks
 grep -Fq '[2s elapsed] Testing slow step' ticks
 echo "PASS per-second progress and failure propagation"
+(
+    source ./landing.sh
+    wide=true
+    draw_sky Listening 3 30 27
+    draw_sky 'Speech detected' 30 30 28
+) > frames
+grep -Fq 'FINAL APPROACH' frames
+grep -Fq 'VOICE DETECTED' frames
+if grep -Fq 'Skydive closed.' frames; then exit 1; fi
+echo 'PASS landing countdown and voice reset without premature finale'
 
 export HOME="${settings[0]%/Library/*}"
 INTERVAL=47 /bin/bash control.sh save
@@ -107,7 +117,7 @@ grep -Fq 'Audio check passed' result
     /bin/bash control.sh wait run > result 2>&1
     grep -Fq 'visibility unconfirmed' result
     grep -Fq 'settings window open' result
-    grep -Fq 'observed exit for Skydive PID 201' result
+    grep -Fq 'Skydive closed.' result
     /bin/bash control.sh settings > result
     grep -Fq 'settings window open' result
     echo "${report/seconds=30/seconds=60}" > "$status"
@@ -120,10 +130,13 @@ grep -Fq 'Audio check passed' result
         /bin/bash control.sh wait run > result 2>&1 || code=$?
         if [[ $exited == 201 ]]; then
             [[ $code == 0 ]]
-            grep -Fq 'observed exit for Skydive PID 201' result
+            grep -Fq 'T-29s' result
+            [[ $(tail -1 result) == "  We didn't get into AI to click stop buttons." ]]
+            if grep -Fq Observing result; then exit 1; fi
         else
             [[ $code == 3 ]]
             grep -Fq 'Live exit unverified' result
+            if grep -Fq 'Skydive closed.' result; then exit 1; fi
         fi
     done
     echo "$report" > "$status"

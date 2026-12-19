@@ -63,6 +63,8 @@ Installation, menu visibility, monitoring and live exit are separate results. A 
 
 If the observation period ends without matching exit evidence, setup reports an unverified exit. Use `make verify` to keep watching. Control-C stops the observer only. A matching request and exit for the same Skydive process is the evidence to look for.
 
+For a demo, run `make verify` directly in Terminal with at least 62 columns and 18 rows. The ASCII parachute follows the live countdown, climbs on a speech reset and shows **LANDED!** only after the helper has requested a quit and observed the matching process exit. Smaller terminals and redirected output use plain progress lines. Set `NO_COLOR=1` for monochrome.
+
 - **Access denied** — To change your decision, open System Settings → Privacy & Security → Microphone and enable Idle Review. A managed restriction may require your administrator. Setup never resets permissions.
 - **Monitoring stopped** — The replacement app keeps the saved stop setting. Setup skips microphone access. Choose **Start Monitoring** in settings only when you want to resume.
 - **Waiting for first audio classification** — Speech detection is starting. The countdown begins only after a valid sample. Losing reliable audio during the countdown resets the timer.

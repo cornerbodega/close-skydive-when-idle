@@ -53,13 +53,15 @@ verify_exit() {
     local watcher=$pid target=${1:-} event="" prior="${line##* last=}" report="" remaining=""
     local match='^requestSent-([0-9]+)-[0-9]+ observedExit-([0-9]+)-[0-9]+$'
     local limit=${2:-0} start=$SECONDS
-    echo 'Observing the current or next Skydive session. This command sends no quit request. Control-C stops observation.'
+    source ./landing.sh
+    local total=0
+    if [[ -n ${IDLE_PROGRESS_DIR:-} ]]; then touch "$IDLE_PROGRESS_DIR/live"; fi
     while running && [[ $pid == "$watcher" ]]; do
-        if [[ $line == *" keepOpen=true "* ]]; then echo 'Monitoring stopped.'; return 1; fi
+        if [[ $line == *" keepOpen=true "* ]]; then clear_frame; echo 'Monitoring stopped.'; return 1; fi
         event=${line##* last=}
         if [[ -n $target && $event != "$prior" && $event =~ $match ]]; then
             if [[ ${BASH_REMATCH[1]} == "$target" && ${BASH_REMATCH[2]} == "$target" ]]; then
-                echo "Helper requested quit and observed exit for Skydive PID $target."
+                touchdown
                 return 0
             fi
             break
@@ -73,10 +75,12 @@ verify_exit() {
         if ((limit > 0 && SECONDS - start >= limit)); then break; fi
         report=${line#* state=}
         remaining=""
-        if [[ $line =~ [[:space:]]remaining=([0-9]+)[[:space:]] ]]; then remaining=" • ${BASH_REMATCH[1]}s left"; fi
-        echo "[$((SECONDS-start))s] ${report% last=*}$remaining"
+        if [[ $line =~ [[:space:]]seconds=([1-9][0-9]*)[[:space:]] ]]; then total=${BASH_REMATCH[1]}; fi
+        if [[ $line == *" readiness=monitoring "* && $line =~ [[:space:]]remaining=([0-9]+)[[:space:]] ]]; then remaining=${BASH_REMATCH[1]}; fi
+        draw_sky "${report% last=*}" "$remaining" "$total" "$((SECONDS-start))"
         sleep 1
     done
+    clear_frame
     echo 'No matching request and observed exit. Result inconclusive.' >&2
     return 1
 }
@@ -96,12 +100,11 @@ wait_ready() {
                         echo "Expected ${expected}s. Helper reported a different interval." >&2
                         return 1
                     }
-                    echo "Idle Review (PID $pid) received a local audio classification. $report."
+                    echo 'Audio check passed.'
                     if [[ $line == *" readiness=monitoring "* ]]; then
                         [[ $line =~ [[:space:]]skydive=([1-9][0-9]*)[[:space:]] ]] || return 1
                         local live=${BASH_REMATCH[1]} budget=120
                         if ((expected < 100)); then budget=$((expected+20)); fi
-                        /bin/bash progress.sh "Observing automatic quit for Skydive PID $live for up to ${budget}s"
                         if ! verify_exit "$live" "$budget"; then
                             echo 'Monitoring started. Live exit unverified. Use make verify to observe a full quiet interval.' >&2
                             return 3

@@ -11,7 +11,7 @@ phase() { /bin/bash progress.sh "$1"; }
 check_quit() {
     phase 'Checking a 30-second simulated deadline and normal exit of a disposable app'
     make -s test-quit
-    echo 'Disposable app quit confirmed. Live Skydive exit remains unverified. Run make verify to observe it.'
+    echo 'Disposable app quit confirmed.'
 }
 begin_setup() {
     token=$(uuidgen | tr '[:lower:]' '[:upper:]')
@@ -26,17 +26,17 @@ clear_setup() {
     fi
 }
 finish_setup() {
-    phase 'Waiting for the installed helper and its microphone permission report'
-    local outcome=0
-    /bin/bash control.sh wait "$token" || outcome=$?
     phase 'Confirming the login job is registered'
     launchctl print "gui/$UID/$label" >/dev/null || {
         echo 'Could not confirm login registration. Check Login Items in System Settings.' >&2
         return 1
     }
     echo 'Installation and login registration confirmed.'
+    phase 'Waiting for the installed helper and its microphone permission report'
+    local outcome=0
+    /bin/bash control.sh wait "$token" || outcome=$?
     case "$outcome" in
-        0) echo 'Audio check passed. Use make verify to observe another Skydive session.' ;;
+        0) return 0 ;;
         2) echo 'Monitoring remains stopped by preference.' ;;
         3) echo 'Automatic exit remains unverified.' ;;
         *) echo 'Monitoring readiness unconfirmed. Run make status.' >&2; return 1 ;;
