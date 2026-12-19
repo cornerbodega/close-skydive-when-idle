@@ -34,12 +34,14 @@ while true; do date; cat build/Trial/status; sleep 2; done
 
 ## 3. Observe the behavior
 
+**Watch the timer near the clock.** Once you start monitoring, hover over **IR** in the macOS menu bar for the seconds left. Click **IR** to see the countdown ring. For the exit test, choose **IR → Idle Review Settings…** so you can watch the timer without holding the menu open. The window can stay open through the quit.
+
 | Check | What to do | Expected result |
 | --- | --- | --- |
 | Stop Monitoring | Stay quiet for 35 seconds with monitoring stopped. | Skydive stays open and Idle Review leaves the mic off. |
 | Microphone | With monitoring stopped, choose **Check Microphone (10s)**, speak, then reopen the menu. | The check reports speech and stops. Skydive stays open. |
 | Restart Countdown | Choose **Start Monitoring**. Choose **Restart Countdown** partway through the interval. | The clock returns to the full interval. |
-| Speech | Speak a full sentence with about 3 seconds left. | The countdown resets. No quit at the original deadline. |
+| Speech | Speak a full sentence with about 3 seconds left. | **Speech detected • timer reset** appears and the timer returns to 30 seconds. Skydive stays open past the original deadline. |
 | First exit | Stay quiet while typing in another app. | After a full quiet interval plus analysis time, the status shows requestSent and observedExit for the same PID. |
 | Restart | Open Skydive again without relaunching Idle Review. Stay quiet. | A different Skydive PID appears under the same monitor PID, followed by its own request and exit. |
 

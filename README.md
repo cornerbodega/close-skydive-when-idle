@@ -2,6 +2,11 @@
 
 Idle Review is a macOS menu bar app that asks Skydive to quit after a stretch of silence. You choose how long to wait.
 
+> [!TIP]
+> **Where’s the timer?** Look for **IR** near the clock at the top right of your Mac’s screen. The label stays **IR**. While Idle Review is listening, **hover over IR** to see the seconds left, or **click IR** to see the countdown ring.
+>
+> To watch all the way to zero, choose **IR → Idle Review Settings…** and leave that window open. Keeping the drop-down menu open delays the quit. If IR is hidden, run `make settings` from the project folder with the installed helper running.
+
 [Try without installing](TESTING.md) · [Review permissions and behavior](SECURITY.md) · [Agent workflow](#agent-workflow) · [Status contract](STATUS.md) · [Install](#quick-start)
 
 ## Why I built it
@@ -81,6 +86,8 @@ For a demo, run `make verify` directly in Terminal with at least 62 columns and 
 
 | Action | Effect |
 | --- | --- |
+| **Hover over IR** | Check the time left. For example, `IR 12s • Listening locally • seconds left` means 12 seconds remain. |
+| **IR → Idle Review Settings…** | Watch the live timer. **Speech detected • timer reset** means the full interval has restarted. |
 | **IR → Stop Monitoring** | Releases the microphone, clears the countdown and stops checking for Skydive. **IR** stays available. |
 | **IR → Start Monitoring** | Resumes with a fresh countdown once Skydive and the microphone are ready. The setting survives login. |
 | **IR → Set Silence Interval…** | Saves any positive whole number of seconds. |
