@@ -2,7 +2,7 @@
 
 Idle Review is a macOS menu bar app that asks Skydive to quit after a stretch of silence. You choose how long to wait.
 
-[Try without installing](TESTING.md) · [Review permissions and behavior](SECURITY.md) · [Install](#quick-start)
+[Try without installing](TESTING.md) · [Review permissions and behavior](SECURITY.md) · [Agent workflow](#agent-workflow) · [Status contract](STATUS.md) · [Install](#quick-start)
 
 ## Why I built it
 
@@ -35,13 +35,19 @@ An earlier build completed two live runs on one Mac with the interval set to 30 
 
 Those runs verified the quit and restart behavior. We haven’t measured how much usage or battery power it saves. The classifier can miss quiet speech or pick up a voice from a video, so the timing can vary.
 
+## Agent workflow
+
+1. **Audit first.** Read [permissions](SECURITY.md), [build targets](Makefile), [installation](install.sh) and [controls](control.sh), then trace [audio](Sources/Microphone.swift) → [timer](Sources/Idle.swift) → [identity](Sources/Identity.swift) → [quit checks](Sources/Quit.swift) → [dispatch](Sources/main.swift).
+2. **With the user's approval**, use an expendable Skydive session. Run `make probe` → `make try` → quit the preview helper → `make install` → `make verify`. Leave microphone consent to the user. [Preview instructions](TESTING.md) cover the stopped-by-default trial.
+3. **Demand evidence.** Watch the [status line](STATUS.md) for a new `requestSent` and `observedExit` from the same helper, both naming the Skydive PID you tracked. A countdown or a successful probe alone leaves the exit unverified.
+
 ## Quick start
 
 The build targets **macOS 26 or later**. Use the Xcode Command Line Tools with a macOS 26 or newer SDK, Swift 6 and the ChatGPT desktop app with Skydive. No third-party packages or API key.
 
 On macOS 26 the helper uses the standard AVAudioEngine tap. Builds made with a macOS 27 or newer SDK use the read-only tap when running on macOS 27 or later. Both paths use the same local speech classifier and quit checks. Both buffer paths passed synthetic tests on Apple silicon with macOS 27.2.1. A live macOS 26 check is pending.
 
-Fresh installs start monitoring with a **30-second** interval. A quiet Skydive session can close automatically during setup. Finish any work first. To preview with monitoring stopped, follow [the local walkthrough](TESTING.md).
+Fresh installs start monitoring with a **30-second** interval. **A quiet Skydive session can close automatically during setup.** Monitoring starts enabled so the first session gets the same protection against forgotten background listening as every later session, without another switch to remember. Finish any work first. To preview with monitoring stopped, follow [the local walkthrough](TESTING.md).
 
 From the repository root, run the [installer](install.sh) as your normal login user.
 
@@ -95,13 +101,30 @@ The watcher polls running apps once a second. It requires exactly one fully laun
 
 The quit request applies to the whole Skydive process. Skydive can refuse it. The helper does not target ChatGPT or other agent processes. Work that depends on Skydive can still be interrupted. There is no force quit or repeated quit loop. The helper stays resident for the next launch and starts a fresh timer for a new process. Sessions sharing a process can share its timer.
 
-Use this command to check the latest result.
+### Probe from a real Mac
+
+Recorded on macOS 27.2.1 on December 18, 2026, with Skydive running and the helper already built. The [signature check](Sources/Identity.swift) requires OpenAI team `2DC432GLL2`.
+
+```console
+$ make probe
+build/IdleReview.app/Contents/MacOS/IdleReview --probe
+Audio path: read-only tap (macOS 27+)
+Installed Skydive signature: verified
+Skydive instances: 1 supported target: true
+$ codesign -dv --verbose=4 "$HOME/.codex/skydive/Skydive.app" 2>&1 | grep -E '^(Identifier|TeamIdentifier)='
+Identifier=com.openai.sky.dive
+TeamIdentifier=2DC432GLL2
+```
+
+The probe matched the installed bundle and one running process on that Mac. The audio line identifies the code path. The probe neither opens the microphone nor requests a quit. Run it locally to check your copy.
+
+### Check the latest result
 
 ```sh
 cat "$HOME/Library/Application Support/IdleReview/status"
 ```
 
-Look for `requestSent` and `observedExit` with the same PID. Each includes a Unix timestamp. A request alone does not prove the app exited.
+Look for `requestSent` and `observedExit` with the same PID. Each includes a Unix timestamp. See the [status-line contract](STATUS.md) for parsing, readiness values and stale results.
 
 ## Privacy and limitations
 
